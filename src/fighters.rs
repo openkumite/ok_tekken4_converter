@@ -35,7 +35,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 /// The characters (slot 4 c, its first costume: the slot table's ids 0-17 at slots 0-68, PAL).
-const CHARACTERS: u16 = 18;
+pub(crate) const CHARACTERS: u16 = 18;
 /// A move list's file and its fighter's own motion bank and model, of slot s: + 6 s (NTSC; `Release::entry`).
 const LIST_FILE: u16 = 320;
 const COMMON_BANK: u16 = 19;
@@ -313,8 +313,8 @@ fn fighter(a: &mut Archive, s: u16, common: &[u8]) -> Result<(Vec<u8>, Value, Ve
 }
 
 /// Slot `s`'s model file, its model, the model's section and the file's sections' ranges.
-type Sections = Vec<std::ops::Range<usize>>;
-fn model_of(a: &mut Archive, s: u16) -> Result<(Vec<u8>, crate::chr::Model, usize, Sections)> {
+pub(crate) type Sections = Vec<std::ops::Range<usize>>;
+pub(crate) fn model_of(a: &mut Archive, s: u16) -> Result<(Vec<u8>, crate::chr::Model, usize, Sections)> {
     let id = a.release.entry(LIST_FILE + 2 + 6 * s);
     let body = a.read(id)?;
     // (parse reads the keyed header: key a copy again)
