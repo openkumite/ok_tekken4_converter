@@ -1,0 +1,110 @@
+//! Background-music song table.
+//!
+//! The music streams (DATA.BIN entries 277-279: stereo PS-ADPCM, 0x200 interleave) carry no
+//! markers; songs are defined by Namco's IOP sound driver `zsiopdrv.irx` and the EE BGM table.
+//! - The executable packs its IOP modules at VA 0x2e3b00..0x300170: LZSS (same codec as the move
+//!   lists), then every word bit-inverted (boot code 0x214700). The last module is zsiopdrv; its
+//!   PT_LOAD image holds the stream segment tables of banks 47 / 48 / 49 = entries 279 / 278 / 277
+//!   at 0x73d0 / 0x7720 / 0x78a0: 16-byte records (u32 start sector, u32 size in bytes, u32 next
+//!   segment: itself = loop, 0xfe = ending, 0xff = play once, u32 volume?).
+//! - EE table 0x31aca8: 43 songs x 24 bytes (bank, first segment, has-ending, ending segment,
+//!   round-sections flag, -). Names from the sound-test table 0x313030 ({i32 song, char *name}),
+//!   stage songs from 0x31abf0 (one i32 per stage), STATUE's random pool at 0x31ac58.
+//!   Verified: segments run back to back on sector starts and end exactly at the file sizes.
+
+pub struct Segment { pub start: usize, pub size: usize, pub next: u32 }
+
+pub struct Song {
+    pub index: usize,
+    pub name: String,
+    pub entry: u16,
+    /// segments played in order (intro then loop body)
+    pub chain: Vec<usize>,
+    /// index into `chain` where the loop restarts (None: plays once)
+    pub loop_at: Option<usize>,
+    pub ending: Option<usize>,
+    pub segments: std::sync::Arc<Vec<Segment>>,
+}
+
+const VA: usize = 0x18_0080;
+const OFF: usize = 0x1080;
+fn at(elf: &[u8], va: usize, n: usize) -> Option<&[u8]> { let o = va.checked_sub(VA)? + OFF; elf.get(o..o + n) }
+fn u32_(b: &[u8], o: usize) -> u32 { u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) }
+
+pub fn driver_image(elf: &[u8], rel: crate::index::Release) -> Option<Vec<u8>> {
+    let (a, e) = (rel.va(0x2e3b00), rel.va(0x300170));
+    let mut d = crate::movelist::decompress(at(elf, a, e.checked_sub(a)?)?);
+    for w in d.chunks_exact_mut(4) { let v = !u32::from_le_bytes(w.try_into().unwrap()); w.copy_from_slice(&v.to_le_bytes()); }
+    let last = d.windows(4).rposition(|w| w == b"\x7fELF")?;
+    let ph = last + u32_(&d, last + 0x1c) as usize;
+    let n = u16::from_le_bytes([d[last + 0x2c], d[last + 0x2d]]) as usize;
+    (0..n).map(|i| ph + 32 * i).find(|&p| u32_(&d, p) == 1).and_then(|p| {
+        let (off, size) = (last + u32_(&d, p + 4) as usize, u32_(&d, p + 16) as usize);
+        d.get(off..off + size).map(|s| s.to_vec())
+    })
+}
+
+/// All songs, or an empty list if the tables do not look right.
+pub fn songs(elf: &[u8], stage_names: &[String], rel: crate::index::Release) -> Vec<Song> {
+    let Some(img) = driver_image(elf, rel) else { return Vec::new() };
+    let mut banks: std::collections::HashMap<i32, (u16, std::sync::Arc<Vec<Segment>>)> = Default::default();
+    for (bank, a, e, entry) in [(47, 0x73d0, 0x7720, 279u16), (48, 0x7720, 0x78a0, 278), (49, 0x78a0, 0x7930, 277)] {
+        let Some(t) = img.get(rel.driver(a)..rel.driver(e)) else { return Vec::new() };
+        let segs: Vec<Segment> = t.chunks_exact(16).map(|r| Segment { start: (u32_(r, 0) & 0xfff_ffff) as usize * 2048, size: u32_(r, 4) as usize, next: u32_(r, 8) & 0xff }).collect();
+        // sanity: back to back in file order
+        if segs.windows(2).any(|w| w[1].start < w[0].start + w[0].size) { return Vec::new(); }
+        banks.insert(bank, (rel.entry(entry), std::sync::Arc::new(segs)));
+    }
+    let mut names: std::collections::HashMap<usize, String> = Default::default();
+    for i in 0..21 {
+        let Some(r) = at(elf, rel.va(0x313030) + 8 * i, 8) else { break };
+        let (song, ptr) = (i32::from_le_bytes(r[0..4].try_into().unwrap()), u32_(r, 4) as usize);
+        if song < 0 || ptr < VA { continue; }
+        if let Some(s) = elf.get(ptr - VA + OFF..) { let e = s.iter().position(|&b| b == 0).unwrap_or(0); names.insert(song as usize, String::from_utf8_lossy(&s[..e]).into_owned()); }
+    }
+    let mut stage_of: std::collections::HashMap<usize, Vec<String>> = Default::default();
+    for (k, n) in stage_names.iter().enumerate().take(17) {
+        if let Some(r) = at(elf, rel.va(0x31abf0) + 4 * k, 4) { stage_of.entry(u32_(r, 0) as usize).or_default().push(n.clone()); }
+    }
+    let mut out = Vec::new();
+    for i in 0..43 {
+        let Some(r) = at(elf, rel.va(0x31aca8) + 24 * i, 24) else { break };
+        let v = |k: usize| i32::from_le_bytes(r[4 * k..4 * k + 4].try_into().unwrap());
+        let Some((entry, segs)) = banks.get(&v(0)) else { continue };
+        let mut chain = Vec::new();
+        let mut cur = v(1) as usize;
+        let mut loop_at = None;
+        while cur < segs.len() {
+            if let Some(p) = chain.iter().position(|&c| c == cur) { loop_at = Some(p); break; }
+            chain.push(cur);
+            let nx = segs[cur].next;
+            if nx >= 0xfe { break; }
+            cur = nx as usize;
+        }
+        let ending = (v(2) != 0 && v(3) >= 0 && (v(3) as usize) < segs.len()).then_some(v(3) as usize);
+        // STATUE plays a random song from the pool at 0x31ac58 (19 entries)
+        let pool = (0..19).position(|k| at(elf, rel.va(0x31ac58) + 4 * k, 4).is_some_and(|r| u32_(r, 0) as usize == i));
+        let name = names.get(&i).cloned()
+            .or_else(|| stage_of.get(&i).map(|s| s.join(" / ")))
+            .or_else(|| pool.map(|k| format!("STATUE random pick {}", k + 1)))
+            .unwrap_or_else(|| format!("Song {i} (unnamed)"));
+        out.push(Song { index: i, name, entry: *entry, chain, loop_at, ending, segments: segs.clone() });
+    }
+    out
+}
+
+impl Song {
+    /// The song's ADPCM data (its segments joined; the 1 KiB pads after odd-sized segments are left out).
+    pub fn data(&self, file: &[u8], with_ending: bool) -> Vec<u8> {
+        let mut v = Vec::new();
+        for &k in self.chain.iter().chain(self.ending.iter().filter(|_| with_ending)) {
+            let s = &self.segments[k];
+            if let Some(b) = file.get(s.start..s.start + s.size) { v.extend_from_slice(b); }
+        }
+        v
+    }
+    /// Sample offset (per channel) where the loop restarts.
+    pub fn loop_start_samples(&self) -> Option<usize> {
+        self.loop_at.map(|p| self.chain[..p].iter().map(|&k| self.segments[k].size / 1024 * 896).sum())
+    }
+}

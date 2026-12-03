@@ -1,0 +1,12 @@
+{
+  "name": "t4conv-tests",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "check-models": "node model-check.mjs ../out",
+    "check-fly": "node fly-check.mjs ../out",
+    "test": "node fly-check.mjs ../out && node model-check.mjs ../out"
+  },
+  "devDependencies": { "playwright": "1.56.1", "three": "0.170.0" }
+}

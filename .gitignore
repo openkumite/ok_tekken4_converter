@@ -1,0 +1,6 @@
+/target
+/out
+*.iso
+.DS_Store
+# PCSX2 traces for the tests (game RAM per frame): kept out of the repository
+/tests/t4_*.json

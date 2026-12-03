@@ -1,0 +1,54 @@
+[package]
+name = "ok_tekken4_converter"
+version = "0.1.0"
+edition = "2024"
+description = "Converts your own Tekken 4 disc image (PlayStation 2, Europe SCES-50878 or USA SLUS-20328) into a pack of its fighters, arenas, motions, pictures and sounds for OpenKumite; with t4conv, the research converter and gallery"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+# the pack (README.md)
+name = "t4_convert"
+path = "src/pack_main.rs"
+
+[[bin]]
+# the research converter: every asset of the disc and the three.js gallery (README.md)
+name = "t4conv"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+# t4conv: its command line, its gallery's server, Ogg Vorbis audio (C) and its threads
+cli = ["dep:clap", "dep:rayon", "dep:tiny_http", "dep:vorbis_rs"]
+
+[dependencies]
+ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc", "psx"] }
+anyhow = "1"
+png = "0.18"
+# the movies: MPEG-2 decoded, each picture a JPEG (as Tekken Tag's converter)
+filmcraft-mpeg2v = { version = "0.9", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+clap = { version = "4.6", features = ["derive"], optional = true }
+rayon = { version = "1.12", optional = true }
+tiny_http = { version = "0.12", optional = true }
+vorbis_rs = { version = "0.5.6", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 2

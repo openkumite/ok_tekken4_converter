@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T4 Asset Gallery</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header class="top">
+  <h1>T4 Asset Gallery</h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="models">Models</button>
+    <button role="tab" data-tab="stages">Stages</button>
+    <button role="tab" data-tab="media">Media</button>
+    <button role="tab" data-tab="menu">Main menu</button>
+    <button role="tab" data-tab="select">Select screen</button>
+    <button role="tab" data-tab="theater">Theater</button>
+    <button role="tab" data-tab="raw">Raw / debug</button>
+  </nav>
+  <input id="search" type="search" placeholder="Filter by id, kind, size..." aria-label="Filter">
+</header>
+<main>
+  <section id="tab-models" class="tab">
+    <div class="split">
+      <aside class="list" id="model-list"></aside>
+      <div class="viewport-wrap">
+        <div class="viewport" id="model-view"><div class="info" id="model-info" hidden></div></div>
+        <div class="toolbar" id="model-tools">
+          <select data-opt="variant" aria-label="Variant"></select>
+          <label><input type="checkbox" data-opt="skeleton"> Skeleton</label>
+          <label title="Turn the head towards the camera"><input type="checkbox" data-opt="headtrack"> Head tracking</label>
+          <select data-opt="hands" aria-label="Hand pose" title="Hand pose (the fighter's hand bank)"><option value="">Hands: game default</option></select>
+          <label><input type="checkbox" data-opt="wireframe"> Wireframe</label>
+          <label><input type="checkbox" data-opt="uv"> UV checker</label>
+          <select data-opt="bank" aria-label="Motion bank"><option value="">Motion bank</option></select>
+          <select data-opt="anim" aria-label="Animation"><option value="">No animation</option></select>
+          <button data-opt="play">Play</button>
+          <input type="range" data-opt="scrub" min="0" max="1" step="0.001" value="0" aria-label="Scrub">
+          <select data-opt="speed" aria-label="Speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="tab-stages" class="tab">
+    <div class="split">
+      <aside class="list" id="stage-list"></aside>
+      <div class="viewport-wrap">
+        <div class="viewport" id="stage-view"><div class="info" id="stage-info" hidden></div></div>
+        <div class="toolbar">
+          <label><input type="checkbox" data-sopt="fly"> Fly mode</label>
+          <label title="Hide objects beyond the per-object draw distance the game uses (off: render everything)"><input type="checkbox" data-sopt="drawdist"> Game draw distance</label>
+          <small class="hint" id="fly-hint" hidden>Drag to look. WASD move, Q/E down/up, Shift fast, wheel speed: <span id="fly-speed">5</span> m/s</small>
+          <label><input type="checkbox" data-sopt="vfx" checked> VFX</label>
+          <label title="People, helicopters and other moving objects of the stage"><input type="checkbox" data-sopt="objects" checked> Animated objects</label>
+          <label title="The stage's song and its ambient sounds (loops, positional sounds, crowd cheers)"><input type="checkbox" data-sopt="sound"> Sound</label>
+          <button data-sopt="flyby" hidden title="The stage's camera fly-through (section 12; the game shows it behind the records screen)">Fly-through</button>
+          <button data-sopt="cheer" hidden title="The game's cheer trigger (requirement 0x83): spectators with a cheer move cheer">Crowd cheer</button>
+          <select data-sopt="p1" aria-label="Fighter 1P" title="Fighter at the 1P start spot"><option value="">1P: none</option></select>
+          <select data-sopt="p2" aria-label="Fighter 2P" title="Fighter at the 2P start spot"><option value="">2P: none</option></select>
+          <span class="round-btns" hidden>
+            <label title="The fighter's projected shadow (stage shadow direction and darkness)"><input type="checkbox" data-sopt="shadows" checked> Shadows</label>
+            <label title="The fight HUD (health bars, timer, round markers, name plates), banners and announcer"><input type="checkbox" data-sopt="hud" checked> HUD</label>
+            <button data-round="intro" title="Round-start intro (random among the fighter's intros), then stance">Intro</button>
+            <button data-round="idle" title="Neutral stance">Stance</button>
+            <button data-round="p1" title="1P wins the match (random win pose), 2P loses">1P wins</button>
+            <button data-round="p2" title="2P wins the match, 1P loses">2P wins</button>
+            <button data-round="cont" title="Arcade loss: 2P wins, then CONTINUE? 9..1 (P or Esc = START to continue, Enter skips a second), then GAME OVER">Continue?</button>
+            <select data-sopt="winpose" aria-label="Win pose" title="Win pose: the game picks at random, or by the button held (1-4)">
+              <option value="0">Win pose: random</option><option value="1">Button 1</option><option value="2">Button 2</option><option value="3">Button 3</option><option value="4">Button 4</option>
+            </select>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="tab-media" class="tab">
+    <div class="subtabs">
+      <button data-media="video">Video</button>
+      <button data-media="audio">Audio</button>
+      <button data-media="images">Images</button>
+    </div>
+    <div id="media-grid" class="grid"></div>
+  </section>
+  <section id="tab-theater" class="tab">
+    <div class="select-wrap">
+      <div class="select-stage" id="theater-view"></div>
+      <aside class="select-side">
+        <h2>Theater</h2>
+        <p class="muted">The THEATER screen (scene 0xd) from the game's layout (entry 1113): the fighter grid with each fighter's prologue, epilogue and movies, and the text pages with their pictures, narration and music. Everything is shown unlocked.</p>
+        <table class="keys">
+          <tr><td>Move</td><td>Arrows</td></tr>
+          <tr><td>Buttons</td><td>Z X C V or 1 2 3 4 (circle, cross, triangle, square)</td></tr>
+          <tr><td>Next page</td><td>Z or Enter (hold to read faster)</td></tr>
+          <tr><td>Skip</td><td>P or Esc</td></tr>
+        </table>
+        <div class="select-opts">
+          <label>Story mode <select data-story="who"></select></label>
+          <button data-story="start" title="Prologue pages, then each fight (VS screen, stage, intro, 1P wins), the epilogue and the ending movie, in the game's order">Play story</button>
+          <button data-story="stop">Stop</button>
+        </div>
+        <div id="theater-status" class="select-status"></div>
+      </aside>
+    </div>
+  </section>
+  <section id="tab-menu" class="tab">
+    <div class="select-wrap">
+      <div class="select-stage" id="menu-view"></div>
+      <aside class="select-side">
+        <h2>Mode select</h2>
+        <p class="muted">The main menu (scene 2) drawn from the game's own layout files (DATA.BIN entries 18 and 1110) with the game's draw code: intro, cursor pulse, picture slides, help texts and sounds.</p>
+        <table class="keys">
+          <tr><td>Move</td><td>Arrows or W A S D</td></tr>
+          <tr><td>Time Attack</td><td>Right on ARCADE, left to go back</td></tr>
+          <tr><td>Select</td><td>Enter, Space, Z, X</td></tr>
+          <tr><td>Mouse</td><td>Click a row, click again to select</td></tr>
+        </table>
+        <div class="select-opts">
+          <label><input type="checkbox" data-menuopt="theater"> Theater unlocked (save flag)</label>
+          <label><input type="checkbox" data-menuopt="pads" checked> 2 controllers (VS BATTLE)</label>
+          <label><input type="checkbox" data-menuopt="fresh"> First boot: SET GAME DIFFICULTY</label>
+          <label><input type="checkbox" data-menuopt="idle" checked> Idle timeout to title</label>
+          <label>Volume <input type="range" data-menuopt="volume" min="0" max="1" step="0.05" value="0.8"></label>
+          <button data-menuopt="restart">Restart intro</button>
+        </div>
+        <div id="menu-status" class="select-status"></div>
+        <p class="muted small">The game plays no music on this screen. Fighting modes continue to the Select screen tab; Options and Theater are not rebuilt.</p>
+      </aside>
+    </div>
+  </section>
+  <section id="tab-select" class="tab">
+    <div class="select-wrap">
+      <div class="select-stage" id="select-view"></div>
+      <aside class="select-side">
+        <h2>Character select</h2>
+        <p class="muted">Scene 6 rebuilt from the game code: layout, draw order, intro and cursor animation, sounds, voices and music.</p>
+        <table class="keys">
+          <tr><th></th><th>1P</th><th>2P</th></tr>
+          <tr><td>Move</td><td>W A S D</td><td>Arrows</td></tr>
+          <tr><td>Select</td><td>F</td><td>Enter</td></tr>
+          <tr><td>2nd costume</td><td>G</td><td>Right Shift</td></tr>
+          <tr><td>Cancel</td><td>R</td><td>Backspace</td></tr>
+        </table>
+        <p class="muted">Mouse: left click is 1P, right click is 2P. Click a tile to move there, click it again to select (Shift+click: 2nd costume).</p>
+        <div class="select-opts">
+          <label><input type="checkbox" data-selopt="music" checked> Music (SELECT 1P)</label>
+          <label><input type="checkbox" data-selopt="timer" checked> Timer</label>
+          <label>Volume <input type="range" data-selopt="volume" min="0" max="1" step="0.05" value="0.8"></label>
+          <label title="After both players confirm: the VS screen, then the stage and the round-1 intro in the Stages tab"><input type="checkbox" data-selopt="fight" checked> Fight after select</label>
+          <label title="VS stage panel: after confirming, 1P presses select again, then left / right stage, up / down fight area, select"><input type="checkbox" data-selopt="stagesel" checked> VS stage select</label>
+          <button data-selopt="restart">Restart intro</button>
+        </div>
+        <div id="select-status" class="select-status"></div>
+        <p class="muted small">2nd costume: Kuma to Panda, Violet to Lee, Xiaoyu to Miharu, Christie to Eddy. All fighters are unlocked here; the fresh-save unlock flags were not traced.</p>
+      </aside>
+    </div>
+  </section>
+  <section id="tab-raw" class="tab">
+    <div class="split">
+      <div class="list wide"><table id="raw-table"><thead><tr>
+        <th>Id</th><th>Sector</th><th>Size</th><th>Kind</th><th>Key</th><th>Head</th></tr></thead><tbody></tbody></table></div>
+      <pre id="hex" class="hex">Select an entry to see a hex preview.</pre>
+    </div>
+  </section>
+</main>
+<footer id="status"></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
