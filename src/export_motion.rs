@@ -58,10 +58,10 @@ fn frame(a: V3, b: V3, c: V3) -> [[f32; 3]; 3] {
 /// pelvis M5 (file bone 12, track 5) and upper body M4 (file bone 0, track 4); constant points
 /// at 0x32a520..0x32a550 (mm) and track 6's x (a point up the spine in the pelvis frame).
 /// Returns (lower spine rotation replacing track 4, upper spine local rotation).
-fn spine(fr: &[i16; motion::CHANNELS], [_, m4, m5]: [[[f32; 3]; 3]; 3], skel: &[Bone]) -> ([[f32; 3]; 3], [[f32; 3]; 3]) {
+fn spine(x6: f32, [_, m4, m5]: [[[f32; 3]; 3]; 3], skel: &[Bone]) -> ([[f32; 3]; 3], [[f32; 3]; 3]) {
     let (t0, t12) = (skel[0].t, skel[12].t);
     let p0 = apply(m5, t12, [-130.0, 400.0, 0.0]);
-    let p1 = apply(m5, t12, [fr[18] as f32, 0.0, 0.0]);
+    let p1 = apply(m5, t12, [x6, 0.0, 0.0]);
     let b = apply(m4, t0, [130.0, -400.0, 0.0]);
     let c = apply(m4, t0, [400.0, 0.0, 0.0]);
     let f1 = frame(add(b, p0), c, add(p1, c));
@@ -74,15 +74,46 @@ fn spine(fr: &[i16; motion::CHANNELS], [_, m4, m5]: [[[f32; 3]; 3]; 3], skel: &[
 /// (the sign that matches the game's VU0 conventions in this frame).
 fn track_rot(fr: &[i16; motion::CHANNELS], t: usize) -> [[f32; 3]; 3] { rot_of(&fr[3 * t..3 * t + 3]) }
 
+/// Each track's turn in frame `fr`.
+pub fn turns(fr: &[i16; motion::CHANNELS]) -> [[[f32; 3]; 3]; 23] { std::array::from_fn(|t| track_rot(fr, t)) }
+
+/// The turns between frames `a` and `b` at `w` (0 < w < 1) as 0x184D30 samples a fractional frame: each track's
+/// quaternion slerped (0x253828: the shorter way; under 1e-5 radians apart `a`'s).
+pub fn turns_between(a: &[i16; motion::CHANNELS], b: &[i16; motion::CHANNELS], w: f32) -> [[[f32; 3]; 3]; 23] {
+    let quat = |v: &[i16]| {
+        let k = std::f32::consts::TAU / 65536.0;
+        let (ax, ay, h) = (v[0] as f32 * k, v[1] as f32 * k, -(v[2] as f32) * k / 2.0);
+        let (s, c) = h.sin_cos();
+        [ax.cos() * ay.sin() * s, -ax.sin() * s, ax.cos() * ay.cos() * s, c]
+    };
+    std::array::from_fn(|t| {
+        let (p, q) = (quat(&a[3 * t..3 * t + 3]), quat(&b[3 * t..3 * t + 3]));
+        let d = (0..4).map(|i| p[i] * q[i]).sum::<f32>().clamp(-1.0, 1.0);
+        let th = d.abs().acos();
+        let r = if th < 1e-5 {
+            p
+        } else {
+            let (k0, k1) = (((1.0 - w) * th).sin(), (w * th).sin() * d.signum());
+            [0, 1, 2, 3].map(|i| (p[i] * k0 + q[i] * k1) / th.sin())
+        };
+        let [x, y, z, qw] = r;
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * qw), 2.0 * (x * z + y * qw)],
+            [2.0 * (x * y + z * qw), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * qw)],
+            [2.0 * (x * z - y * qw), 2.0 * (y * z + x * qw), 1.0 - 2.0 * (x * x + y * y)],
+        ]
+    })
+}
+
 /// The turns of tracks 3, 4, 5 (global root, upper body, pelvis) as 0x1852E0 leaves them (0x185168): unless the move
 /// keeps them (`keep`: its +0x28 bit 31) or the root tilts more than 45 degrees (|m11| < gp-0x7020), the root keeps only
 /// track 2's yaw (0x1844D8) and hands the rest of its turn to the upper body and the pelvis.
-fn roots(fr: &[i16; motion::CHANNELS], keep: bool) -> [[[f32; 3]; 3]; 3] {
-    let (m3, m4, m5) = (track_rot(fr, 3), track_rot(fr, 4), track_rot(fr, 5));
+fn roots(r: &[[[f32; 3]; 3]; 23], keep: bool) -> [[[f32; 3]; 3]; 3] {
+    let (m3, m4, m5) = (r[3], r[4], r[5]);
     if keep || m3[1][1].abs() < std::f32::consts::FRAC_1_SQRT_2 {
         return [m3, m4, m5];
     }
-    let r2 = track_rot(fr, 2);
+    let r2 = r[2];
     let (s, c) = (-r2[2][0]).atan2(r2[0][0]).sin_cos();
     let y = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]];
     let q = mul3(transpose(y), m3);
@@ -195,8 +226,8 @@ pub fn clip(b: &mut Builder, base: usize, skel: &[Bone], nb: usize, frames: &[[i
     for (i, bone) in skel.iter().enumerate().take(nb) {
         if bone.parent < 0 { channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": base + i, "path": "translation"}})); }
     }
-    let turns: Vec<_> = frames.iter().map(|fr| roots(fr, false)).collect();
-    let spines: Vec<_> = if nb > 12 { frames.iter().zip(&turns).map(|(fr, r)| spine(fr, *r, skel)).collect() } else { Vec::new() };
+    let turns: Vec<_> = frames.iter().map(|fr| roots(&turns(fr), false)).collect();
+    let spines: Vec<_> = if nb > 12 { frames.iter().zip(&turns).map(|(fr, r)| spine(f32::from(fr[18]), *r, skel)).collect() } else { Vec::new() };
     if !spines.is_empty() {
         let q: Vec<f32> = spines.iter().flat_map(|s| gltf::quat(s.1)).collect();
         let q_acc = b.floats(&q, "VEC4", false, None);
@@ -244,15 +275,20 @@ pub fn pose(skel: &[Bone], fr: &[i16; motion::CHANNELS], scale: f32) -> Vec<V3> 
 /// game bone 0 the global root (track 3), game bone g the file's g - 1 (its track, the spine's rebuild, or the bind);
 /// `keep` the move's +0x28 bit 31 ([`roots`]).
 pub fn locals(skel: &[Bone], fr: &[i16; motion::CHANNELS], keep: bool) -> Vec<[[f32; 3]; 3]> {
+    locals_of(skel, &turns(fr), f32::from(fr[18]), keep)
+}
+
+/// [`locals`] of each track's turn `r` and track 6's x `x6`.
+pub fn locals_of(skel: &[Bone], r: &[[[f32; 3]; 3]; 23], x6: f32, keep: bool) -> Vec<[[f32; 3]; 3]> {
     let nb = skel.len().min(21);
-    let turns = roots(fr, keep);
-    let sp = (nb > 12).then(|| spine(fr, turns, skel));
+    let turns = roots(r, keep);
+    let sp = (nb > 12).then(|| spine(x6, turns, skel));
     let own = skel.iter().enumerate().take(nb).map(|(i, bone)| {
         let tracked = TRACK_BONE.iter().find(|&&(_, fb)| fb == i).map(|&(t, _)| t);
         match (tracked, sp) {
             (Some(_), Some(s)) if i == 0 => s.0,
             (Some(t @ (4 | 5)), _) => turns[t - 3],
-            (Some(t), _) => track_rot(fr, t),
+            (Some(t), _) => r[t],
             (None, Some(s)) if i == 1 => s.1,
             _ => gltf::euler_zyx(bone.r),
         }
@@ -275,4 +311,23 @@ pub fn places(skel: &[Bone], locals: &[[[f32; 3]; 3]], pelvis: V3) -> Vec<V3> {
         });
     }
     world.into_iter().map(|w| w.1).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turns_between_slerps_each_track() {
+        let (mut a, mut b, mut half) = ([0i16; motion::CHANNELS], [0i16; motion::CHANNELS], [0i16; motion::CHANNELS]);
+        // track 7: a tilted axis turned 0 -> 90 degrees; track 8: the same turn both ends
+        (a[21..24].copy_from_slice(&[3000, -2000, 0]), b[21..24].copy_from_slice(&[3000, -2000, 16384]));
+        half[21..24].copy_from_slice(&[3000, -2000, 8192]);
+        for f in [&mut a, &mut b, &mut half] {
+            f[24..27].copy_from_slice(&[-500, 7000, 12000]);
+        }
+        let (got, want) = (turns_between(&a, &b, 0.5), turns(&half));
+        let off = got.iter().zip(&want).flat_map(|(g, w)| (0..9).map(move |i| (g[i / 3][i % 3] - w[i / 3][i % 3]).abs()));
+        assert!(off.fold(0.0, f32::max) < 1e-5);
+    }
 }

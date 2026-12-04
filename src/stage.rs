@@ -162,10 +162,13 @@ pub struct Node { pub chunk: usize, pub chunk_end: usize, pub runtime: bool, pub
 ///   a, b at +0x64/+0x68. Eases 0.1 per frame.
 /// - 0x200 distance fade (0x181cbc, only when the angle fade gave 1): near, far at +0x6c/+0x70;
 ///   near < far fades out with distance, near >= far fades in.
+/// - 0x20 ghost (0x1816EC, only when the angle fade gave 1): with a fighter (its hips, 0x2C75D0 + 0x30 k) beyond the
+///   node's plane (world Z axis through `t`) from the eye and within the node's span on screen (its x axis `x` from
+///   -half to half, +0x84), 1 - (how far in from either end) / (500 mm at its depth), the least, at least `low` (+0x88).
 /// The factor multiplies vertex alpha; below 1/255 the node is not drawn. RGB is never changed.
 /// `flow`: a Jungle stream tile's start x, and its row's span (mm; see retile_water).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub flow: Option<[f32; 3]> }
+pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub half: f32, pub low: f32, pub x: [f32; 3], pub t: [f32; 3], pub flow: Option<[f32; 3]> }
 
 /// Node table of a MAPTK4 section (offsets relative to the section start):
 ///   0x9c  u32 node count
@@ -254,8 +257,9 @@ fn nodes_map(s: &[u8]) -> Vec<Node> {
         let b = 0xa0 + 0xa0 * k;
         let flags = u(b + 0x60).unwrap_or(0) as u32;
         let g = |o: usize| s.get(o..o + 4).map(|v| f32::from_le_bytes(v.try_into().unwrap())).filter(|x| x.is_finite()).unwrap_or(0.0);
-        let fx = (flags & 0x700 != 0).then(|| Fx { flags, a: g(b + 0x64), b: g(b + 0x68), near: g(b + 0x6c), far: g(b + 0x70),
-            du: if flags & 0x400 != 0 { g(b + 0xa4) } else { 0.0 }, dv: if flags & 0x400 != 0 { g(b + 0xa8) } else { 0.0 }, flow: None });
+        let fx = (flags & 0x720 != 0).then(|| Fx { flags, a: g(b + 0x64), b: g(b + 0x68), near: g(b + 0x6c), far: g(b + 0x70),
+            du: if flags & 0x400 != 0 { g(b + 0xa4) } else { 0.0 }, dv: if flags & 0x400 != 0 { g(b + 0xa8) } else { 0.0 },
+            half: g(b + 0x84), low: g(b + 0x88), x: r[0], t, flow: None });
         Node { chunk: c0, chunk_end, runtime, r, t, draw_dist: extra[k].0, centre, underlay: underlay[k], recv: recv[k], rig: rig[k], flags, fx, parent: local[k].3, t_local: local[k].2 }
     }).collect()
 }
