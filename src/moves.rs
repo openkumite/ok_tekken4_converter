@@ -497,6 +497,10 @@ struct Fighter<'a> {
     was_y: f32,
     swing: i32,
     struck_by: i16,
+    /// The stun +0x2C2 and the recovery +0x2C4 (requirements 0x51 / 0x52: both 0 / not): set by the reactions' and
+    /// the launch's switch (0x1A0DC0) and a throw partner's (0x1A0E20), counted down by the update (0x1B0A18).
+    stun: i16,
+    recover: i16,
     counter_rec: bool,
     /// Where the opponent is (+0x88 by 0x1A5660: 0 in front, 1, 2 behind, 3) and where I am for it.
     side: u16,
@@ -554,7 +558,7 @@ struct Fighter<'a> {
     /// root, anchor +0x14 and facing at my move step, and the drift a thrower's switch leaves (+0x2BC frames of +0x30C /
     /// +0x310 on the root and the hips: 0x1A1320, 0x1AF820).
     pair: i16,
-    opp_place: ([f32; 2], [f32; 2], u16, i16, u16),
+    opp_place: ([f32; 2], [f32; 2], u16, i16, u16, [u8; 2]),
     drift: (u16, [f32; 2]),
     /// Down by the update (0x1AF308: +0xC8 |= 4 in a move of kind 14, +0x171 = state bits 11-15, from its +0x1D on; the
     /// switch's state has it not).
@@ -691,6 +695,8 @@ impl<'a> Fighter<'a> {
             was_y: 0.0,
             swing: 0,
             struck_by: 0,
+            stun: 0,
+            recover: 0,
             side: 0,
             opp_side: 0,
             opp_state: 0,
@@ -725,7 +731,7 @@ impl<'a> Fighter<'a> {
             down: false,
             pair: 0,
             view: 0,
-            opp_place: ([0.0; 2], [0.0; 2], 0, 0, 0),
+            opp_place: ([0.0; 2], [0.0; 2], 0, 0, 0, [0; 2]),
             drift: (0, [0.0; 2]),
         };
         f.pose();
@@ -1383,6 +1389,13 @@ impl<'a> Fighter<'a> {
             };
             self.state = Some(st);
         }
+        // (0x1B0A18) the recovery counts down (0 on a hit), then the stun while the recovery is under 31
+        if self.recover != 0 {
+            self.recover = if self.struck_now { 0 } else { (self.recover - 1).max(0) };
+        }
+        if self.recover < 31 && self.stun != 0 {
+            self.stun = (self.stun - 1).max(0);
+        }
         // (0x1B095C: +0x261 is set after the turn, 0x1AFBD0, which reads the frame before's; always with +0x15A)
         let counter = self.juggle != 0 || (w >> 8 & 0xFF..=w >> 16 & 0xFF).contains(&f);
         let (start, end) = (w >> 8 & 0xFF, w >> 16 & 0xFF);
@@ -1803,6 +1816,7 @@ impl<'a> Fighter<'a> {
         self.stance = u8::from(opt & 0x3C00 == 0x1400);
         if opt & 0x3C00 == 0x2000 {
             self.juggle = self.juggle.wrapping_add(1);
+            self.stunned(old, to);
             self.launch(old);
         }
         // (0x1A37A4, after the launch) facing class 0x300: where the opponent was seen (+0x8A), less the reaction
@@ -1865,6 +1879,11 @@ impl<'a> Fighter<'a> {
             }
             // (0x1A40C8) the reactions: no turn of their own (+0x2BE / +0x2C0 = 0), the record's turned the facing and body
             0x18..=0x1E => {
+                self.stunned(old, to);
+                // (0x1A3FAC) class 0x19 then clears the stun
+                if opt & 0x3F == 0x19 {
+                    self.stun = 0;
+                }
                 self.side_reaction(opt, to);
                 12
             }
@@ -1878,6 +1897,17 @@ impl<'a> Fighter<'a> {
             }
             _ => 0,
         };
+        // (0x1A40FC) class 0x1F
+        if opt & 0x3F == 0x1F {
+            self.stunned(old, to);
+        }
+        // (0x1A4234) a throw partner's recovery (0x1A0E20): the thrower's taken move's +0x1F and my move's frames, or
+        // its frames, at most 300; the stun kept within 0x22..0x42
+        if opt & 0x3C00 == 0x1C00 {
+            let [hold, n] = self.opp_place.5;
+            let r = if hold != 0 { i16::from(hold) + i16::from(self.len(to) as u8) } else { i16::from(n) };
+            (self.recover, self.stun) = (r.min(300), self.stun.clamp(0x22, 0x42));
+        }
         // (0x1A41D4, after the turn) a throw's count
         self.pair = match opt & 0x3C00 {
             0x1800 => self.pair.max(0) + 1,
@@ -1889,6 +1919,14 @@ impl<'a> Fighter<'a> {
         if let Some((b3, dir, turn)) = crate::fight::pushback(rec, opt) {
             self.push_from(b3, dir, turn);
         }
+    }
+
+    /// 0x1A0DC0 at a reaction's or a launch's switch: the stun +0x2C2 = half of it plus the hit's damage +0x286, 0x42 at
+    /// most (0 when the old move has +0x28 bit 2), the recovery +0x2C4 = the new move's frame count (a byte).
+    fn stunned(&mut self, old: u32, to: u32) {
+        let down = self.l.mv(old, 10).unwrap_or(0) & 4 != 0;
+        self.stun = if down { 0 } else { (self.stun / 2).wrapping_add(self.struck_by).min(0x42) };
+        self.recover = i16::from(self.len(to) as u8);
     }
 
     /// The launch of a class 0x2000 entry (0x1B17C8, `old` the move before): the speed up +0x2F0 from my hips' and the
@@ -2106,6 +2144,13 @@ impl<'a> Fighter<'a> {
     /// next frame (held at +0x1F by a launch; at the motion's end the end entry).
     /// The move a class 0x1800 entry due at this step goes to: the pending entry's, or at the motion's end its end entry's
     /// (as [`Self::advance`] takes them).
+    /// The taken entry's move +0x334 (a due throw's, the pending entry's, else my move): its +0x1F and its frame count
+    /// +0x1C (a byte), for a throw partner's recovery (0x1A0E20).
+    fn taken(&self, due: Option<u32>) -> [u8; 2] {
+        let m = due.or(self.pend.map(|p| p.0)).unwrap_or(self.mv);
+        [(self.l.mv(m, 7).unwrap_or(0) >> 24) as u8, self.len(m) as u8]
+    }
+
     fn throw_due(&self) -> Option<u32> {
         if let Some((to, opt, at)) = self.pend {
             return (self.frame >= at && opt & 0x3C00 == 0x1800).then_some(to);
@@ -2374,7 +2419,9 @@ impl<'a> Fighter<'a> {
     fn test(&self, c: u16, p: u16) -> bool {
         let v = |k: u16| self.var.get(usize::from(k)).copied().unwrap_or(0);
         match c {
-            0 | 0x5D | 0x76 | 0xD2 | 0x51 | 0xBC..=0xC2 => true,
+            0 | 0x5D | 0x76 | 0xD2 | 0xBC..=0xC2 => true,
+            0x51 => self.stun == 0 && self.recover == 0,
+            0x52 => self.stun != 0 || self.recover != 0,
             // the early end's walk (0x1A20E0: gp-0x6AA4 = 1, gp-0x6AA0 = the end entry) or not; my frame from the end
             // entry's window start - p to its end, playing forward (0x1B7294; true outside that walk)
             0x6B => self.early.is_some(),
@@ -2989,12 +3036,13 @@ impl<'a> Fight<'a> {
     /// updates and poses, the sim, then the walks with `pad` (P1's) leave the entries the next frame takes.
     fn frame(&mut self, pad: u16, prev: u16) {
         self.count = self.count.wrapping_add(1);
-        let places = self.p.each_ref().map(|f| (f.hips, (f.root, f.anchor, f.facing, f.pair, f.yaw)));
         // a throw (0x1A6B50): a due class 0x1800 entry (a chain throw's: the motion's end entry) first gives the partner the
         // reaction move (+0x34) of the throw move's hit record, by an entry of class 0x1ED6 at frame 1 (0x1A19B8) that its
         // move step takes before its own (King 133's dummy: 1070, not its 1068's end entry first), and the partner's move
         // step runs before the thrower's
         let due = self.p.each_ref().map(Fighter::throw_due);
+        let places =
+            self.p.each_ref().map(|f| (f.hips, (f.root, f.anchor, f.facing, f.pair, f.yaw, f.taken(f.throw_due()))));
         let thrower = due.iter().position(Option::is_some);
         for i in if thrower == Some(0) { [1, 0] } else { [0, 1] } {
             let [a, b] = &mut self.p;
@@ -3002,7 +3050,7 @@ impl<'a> Fight<'a> {
             (f.opp_hips, f.opp_place) = places.get(1 - i).copied().unwrap_or_default();
             // (the thrower sees its partner as the partner's step left it)
             if thrower == Some(i) {
-                f.opp_place = (o.root, o.anchor, o.facing, o.pair, o.yaw);
+                f.opp_place = (o.root, o.anchor, o.facing, o.pair, o.yaw, o.taken(None));
             }
             f.start_points();
             let to = due.get(1 - i).copied().flatten().unwrap_or(0);
@@ -3225,14 +3273,13 @@ impl<'a> Fight<'a> {
         let early = u32::from(matches!(a.l.mv(a.mv, 5).unwrap_or(0) & 0xFFFF, 0x250B | 0x2565 | 0x61CC));
         let back = first != 0 && f + 1 + early >= first && f <= last && a.level & 0x10 != 0;
         let down = b.state() & 4 != 0 && (b.guard != 0 || b.came == b.l.mv(b.mv, 4).unwrap_or(0) & 0xFFFF);
-        let dummy = self.p2_pad.unwrap_or(if down {
+        let ai = if down {
             0x1000
         } else if back && b.guard != 0 {
             0x8000
         } else {
             0
-        });
-        let dummy_prev = std::mem::replace(&mut self.dummy, dummy);
+        };
         // P1's screen side by the camera of the frame before, then this frame's camera (0x217268: the points before the
         // steps)
         let [a, b] = &self.p;
@@ -3240,6 +3287,9 @@ impl<'a> Fight<'a> {
         self.cam.side = right;
         self.cam.step(a, b, false);
         let mirror = |p: u16| p & !0xA000 | (p & 0x2000) << 2 | (p & 0x8000) >> 2;
+        // (a human P2's pad is the screen's, mirrored on the right as P1's)
+        let dummy = self.p2_pad.map_or(ai, |p| if right { p } else { mirror(p) });
+        let dummy_prev = std::mem::replace(&mut self.dummy, dummy);
         let (pad, prev) = if right { (mirror(pad), mirror(prev)) } else { (pad, prev) };
         (self.p[0].screen, self.p[1].screen) = (right, !right);
         // the walks 0x1A6970: P1 first on odd frames
@@ -4447,7 +4497,7 @@ mod ik_tests {
         );
         // what is left: Super Carnival's hits, the dummy's 422 in 13; the stance's +0x7C is the trace's (a record now and
         // then read before the walk's 0x1A5660)
-        anyhow::ensure!(same >= 3429 && modes >= 3428, "{same} / {modes}: {r:?}");
+        anyhow::ensure!(same >= 3930 && modes >= 3930, "{same} / {modes}: {r:?}");
         Ok(())
     }
 
@@ -4473,9 +4523,9 @@ mod ik_tests {
             // Paul's 53; the look-at's body turn (0x18B5E8) took the hips' median from 41 / 33 / 10 mm (Christie, Steve,
             // Paul) to these, the airborne body (0x188408) Paul's juggles' from 58 to 20 mm
             let (least, hips) = match name {
-                "christie" => (1843, 11.0),
+                "christie" => (2182, 11.0),
                 "steve" => (1513, 1.0),
-                "paul" => (1169, 3.5),
+                "paul" => (1222, 3.5),
                 "jin" => (312, 13.0),
                 "steve's juggles" => (1292, 22.0),
                 "paul's juggles" => (1276, 0.5),
@@ -4522,10 +4572,9 @@ mod ik_tests {
     #[test]
     fn jin_and_pauls_throws_as_pcsx2() -> anyhow::Result<()> {
         for (name, fixture, slot, least) in [
-            // (Jin's partner takes 656 for 654 since requirements 0x33 / 0x34 read its turn off the thrower, off after the
-            // grab until the partner's alignment)
-            ("jin", "t4_turns_jin.json", 36, 1074),
-            ("paul", "t4_turns_paul.json", 0, 1054),
+            // (every frame since the partner's recovery +0x2C4 holds its get-up, requirement 0x51)
+            ("jin", "t4_turns_jin.json", 36, 1238),
+            ("paul", "t4_turns_paul.json", 0, 1194),
         ] {
             let Some((all, same, [modes, marks], r)) = turns_against(fixture, slot)? else { return Ok(()) };
             println!(
@@ -4533,7 +4582,6 @@ mod ik_tests {
                  {:?}, +0x7E {:?}, +0x7C {:?} (65536 a turn), hips {:?}, root {:?} mm (median / 90 %)",
                 r[0], r[1], r[2], r[3], r[4]
             );
-            // what differs after the grab: the throw's partner put against the thrower (class 0x1800, 0x1A1320)
             anyhow::ensure!(same >= least, "{name}: {same} frames");
         }
         Ok(())
@@ -4589,7 +4637,7 @@ mod ik_tests {
                 "steve" => (1636, 2.0, 0.1),
                 "steve's walks" => (1468, 0.5, 0.1),
                 "king" => (258, 1.0, 0.2),
-                _ => (2480, 5.0, 0.5),
+                _ => (2566, 5.0, 0.5),
             };
             anyhow::ensure!(
                 same >= least && r[5][0] < 1.0 && r[6][0] < head && r[3][0] < hips,
@@ -4919,6 +4967,90 @@ mod break_tests {
         }
         println!("breaks: {same} of {all} throws as PCSX2 played them (both fighters' moves, 40 frames from the grab)");
         anyhow::ensure!(same >= 33, "{same} of {all}");
+        Ok(())
+    }
+
+    /// `T4_DISC=..`: parries and reversals as PCSX2 played them (`tests/t4_parries.json` from `t4core/t31/*.json`,
+    /// `re/trace31.py` in session 31: P1 plays a parry row's demonstration, P2 made to read port 2's pad presses a high
+    /// (1), mid (d/f+1) or low (d+4) attack DELAY frames on; row j: both jab at once): both fighters' moves per frame and
+    /// the damage P2 takes (the practice HUD: a reversal's +0x288 = the attacker's damage / 2 + 25).
+    #[test]
+    fn parries_as_pcsx2() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let rel = a.release;
+        let common = motion_bank(&mut a, rel.entry(19))?;
+        let [jungle, flat] = practice_floors(&mut a)?;
+        let Some(ps2) = crate::trace("t4_parries.json") else { return Ok(()) };
+        let ps2: serde_json::Value = serde_json::from_str(&ps2)?;
+        let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN) as f32;
+        let u = |v: &serde_json::Value| -> Vec<u32> {
+            v.as_array().into_iter().flatten().map(|p| p.as_u64().unwrap_or(0) as u32).collect()
+        };
+        let (mut same, mut all, mut parried) = (0, 0, 0);
+        for (name, fighter) in ps2.as_object().into_iter().flatten() {
+            let slot = fighter["slot"].as_u64().unwrap_or(0) as u16;
+            let l = List(decompress(&a.read_keyed(rel.entry(320 + 6 * slot))?));
+            let own = motion_bank(&mut a, rel.entry(321 + 6 * slot))?;
+            let model = practice_models(&mut a, slot)?;
+            let motion = |m: u32| {
+                let id = l.mv(m, 0)?;
+                let bank: &[u8] = if id & 0x8000 != 0 { &common } else { &own };
+                bank.get(*crate::motion::parse_bank(bank)?.offsets.get((id & 0x3FFF) as usize)?..)
+            };
+            let shape = model.each_ref().map(|m| Shape { skel: &m.bones, scale: m.scale, motion: &motion });
+            for (r, row) in fighter["rows"].as_object().into_iter().flatten() {
+                let (pads, pads2) = (u(&row["pad"]), u(&row["pad2"]));
+                let start =
+                    (row["start"][0].as_u64().unwrap_or(1) as u32, row["start"][1].as_i64().unwrap_or(900) as i32);
+                let at = ([n(&row["root"][0]), n(&row["root"][1])], row["root"][2].as_u64().unwrap_or(0) as u16);
+                let floor = if name == "steve" { &jungle } else { &flat };
+                let mut fight = Fight::on(&l, slot / 4, shape.each_ref(), start, Some((floor, at.0, at.1, [0; 2])));
+                // (P2's root and facing as traced: a stance's motion turns the fighters off the roots' line)
+                if let Some(b) = fight.p.get_mut(1) {
+                    (b.root, b.facing) =
+                        ([n(&row["root"][3]), n(&row["root"][4])], row["root"][5].as_u64().unwrap_or(0) as u16);
+                    b.yaw = b.facing;
+                    b.pose();
+                    b.blend.mode = 0;
+                }
+                let (mut prev, mut ours, mut theirs) = (0, Vec::new(), Vec::new());
+                // (the pads written at a record are read a frame later)
+                for (k, rec) in row["trace"].as_array().into_iter().flatten().skip(1).enumerate() {
+                    let pad = pads.get(k).copied().unwrap_or(0) as u16;
+                    fight.p2_pad = Some(pads2.get(k).copied().unwrap_or(0) as u16);
+                    fight.frame(pad, prev);
+                    prev = pad;
+                    ours.push([fight.p[0].mv, fight.p[1].mv]);
+                    theirs.push([0, 1].map(|i| rec[i].as_u64().unwrap_or(0) as u32));
+                }
+                // (the HUD steps only by a damage: a parried hit's 0 shows nothing)
+                let dmg: Vec<u32> = fight.hits.iter().map(|h| h.1).filter(|&d| d > 0).collect();
+                let want = u(&row["hits"]);
+                if std::env::var_os("PARRY").is_some() {
+                    let mut seq = ours.clone();
+                    seq.dedup();
+                    println!("{name} {r}: ours {seq:?} damage {dmg:?}");
+                }
+                all += 1;
+                parried += usize::from(row["parried"].as_bool() == Some(true));
+                if ours == theirs && dmg == want {
+                    same += 1;
+                } else {
+                    let first = ours.iter().zip(&theirs).position(|(o, t)| o != t).unwrap_or(0);
+                    println!(
+                        "{name} {r}: from frame {first} ours {:?}, PS2 {:?}; damage {dmg:?}, PS2 {want:?}",
+                        ours.get(first),
+                        theirs.get(first)
+                    );
+                }
+            }
+        }
+        println!("parries: {same} of {all} traces as PCSX2 played them ({parried} parried or reversed there)");
+        // (what differs: Xiaoyu's parries 110 / 112 at a window's edge, the hit a frame from the parry's 765 -> 766 or
+        // 525 -> 526)
+        anyhow::ensure!(same >= 174, "{same} of {all}");
         Ok(())
     }
 }
