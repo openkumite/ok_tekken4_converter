@@ -1352,3 +1352,108 @@ parity (gp-0x6B54 & 1: P1 first when odd). gp = 0x35F270 (entry 0x1800DC). Fight
   3 frames from 2172@22: not the throw damage 0x1A4880), Nina 57, list 19 60 (after 907's throw), and the juggles'
   Christie 135 / 136. PCSX2 drivers: session23.py (Steve 90) and the chain into session24.py still wait behind the VF4
   jobs in ps2/QUEUE (session24's list 19 peek dropped: the save state answered it).
+## Job t4core27 (2026-12-04): the pose at the float frame, +0x181 on core, the update's state by +0x17F [C, V where marked]
+- **The pose samples the motion at +0xA8 - 1, a float** (0x1833D0 -> 0x1847D0 tracks 0 / 1 / 6, 0x1852E0 -> 0x184D30 the
+  turns; +0xA8 = +0xA4 = +0xAC / 4096 at most the motion's length, 0x1A2960 / 0x1A43BC): in a fight (the task list
+  0x2E0928's current node +0x8C / +0xCC; the save states, taken outside it, show +0x4 = 0x2E0930) under 1e-5 past
+  sample k it is sample k, else k and k + 1 mixed: the places by their share, each track's quaternion slerped
+  (0x253828: the shorter way, under 1e-5 radians apart the first's). The re-root's sample (+0xA8 - +0xCC / 4096 - 1)
+  too. Only moves of speed +0xCC other than 0x1000 differ (Christie's 404 / 459 at 0x1333: P1's hips 30-109 mm off
+  before) [V session 15 Christie 133 P1 404 hips 0-12 mm; Christie juggles hips 1.2 / 35 -> 0.34 / 21 mm, Jin's 4.0 / 40
+  -> 0.28 / 9.4 mm, Steve's turns 13.9 / 63 -> 1.2 / 44 mm]. +0x20's track 2 yaw from the same sample was tried: Marduk
+  84 / 85 rows, left as it was.
+- **+0x181 on core** (job t4core26's branch merged with the above): juggles of all four 5860 -> 5890, Lee 92 / 92,
+  King 147 / 147 (row 25).
+- **+0x17F** (0 at every switch 0x1A2A0C, 1 by a class 0x1400 entry 0x1A30F8, effect 0x47 = p): while set the update
+  (0x1B0AD4) takes the state +0xC8 from the held direction +0x6CC: back 0x4072, down-back 0x5029 / 0x4832 (the
+  opponent's +0x170 1 / else), down or down-forward 0x5822, else the move's +0x04 as a signed half (bit 8 without a pad
+  clears 0x18); +0x17F = 3: 0x1052 (the opponent's +0x170 2 / 3) or 0x2821. The lying dummy's 1015 (effect 0x47 1 at
+  frame 16) keeps 0x7402 over its timed 0x53 0x6A84 at frame 40, so a hit takes the counter record (0xE9: +0x261 or
+  +0xC8 & 0x400) and its reaction 9 [V Christie rows 146 / 146 (135), juggles of all four 6061 / 6213 frames, 19 / 20
+  rows; session 17's Christie 5514 / 5514 frames; session 15's Christie juggles 2738]. Without +0x17F the moves of
+  +0x28 bit 3 take 0x1052 / 0x3029 by the held direction (0x1B0B8C): not ported (the dummy's STAND GUARD).
+- **List 19 as character 0xE** in the engine: the pack exports characters 0-17 only (slots 0-68), so no engine fighter
+  plays list 19; one that does must take character 0xE (+0x40 / +0x42), not slot / 4.
+- Open rows: Hwoarang 74 and list 19 60 (the screen side: PCSX2 mirrors the pad after 907's throw, P1 on the right, so
+  the demonstration's f is b: 167 -> 173 (b b), ours 169; the camera's far rules / the throw's event camera 0x21F1D8 not
+  ported), Yoshimitsu 14 / 105 (440's hit at 1274 mm: another hit path), 96 (Soul Siphon's drain), Nina 57; the
+  juggles' Christie 135 frame 260 (the wall entry 1014 a frame late: the head's contact one frame after PCSX2's; session
+  9's places not traced). session23.py (Steve 90) runs since 03:26 (LOCK), then the chain into session24.py; when they
+  end: `sh re/fixture23.sh`.
+
+## Job t4core28 (2026-12-04): the mist, helper chains, the walk's throw damage, the camera's view rule [C, V where marked]
+- **The mist** (a move whose first volume end is 0x73: Yoshimitsu's Poison Breath 440): 0x1C1318 tests the particles'
+  segments (0x1CE1E38 + 0x188 x player: count, 16 x {start, end}) instead of the volumes. 0x2429C4 spawns one at the move's
+  first active frame +0x30 (0x241160): start = tip = game bone 90's (100, 0, 0), speed its (148, 0, 0) less that, for
+  +0x31 - +0x30 frames; each particle frame (0x2340E8: lists cleared 0x240EB0, update 0x240FD0) lists the live one's
+  segment, keeps it live while the move is one of 0x73 at or past +0x30 (0x240F90), moves the tip for 22 frames and the
+  start from that length on, gone at length + 21. Run before the hit test [V Yoshimitsu 14 / 105: the dummy's 2082 at
+  975 mm on PCSX2's frame].
+- **Attack points past the posed bones** take their whole helper chain (parent matrix x rest turn and place, recursively)
+  [V Nina 57: 378's ends 0x54, the dummy's 788 at 929.2 mm as traced].
+- **+0x26C** (the throw damage's kind) is cleared by each walk (0x1A6508, which keeps it in +0x26D); 0x19A2F0 is the
+  fighter's reset, not a frame step. A walk's class 0x2400 entries (effects 0x22-0x24) deal next frame. Requirement 0x9D:
+  my +0x16A == p (0x1B6FDC) [V Soul Siphon 96: the dummy's 2173 ticks 2 x 5, 4 x 3 = PCSX2's HUD, a frame before it as
+  every hit].
+- **The camera's view rule** (0x218060..0x21808C, cosf(gp-0x75AC = 15 degrees)): the view (place -> look-at, level) within
+  15 degrees of the points' line either way takes the nearest perpendicular, as the engine's t4eng17-camrule [V Hwoarang 74:
+  the yaw within 10 units of t23/h74.json through 470 / 471's turn, the side R on the same frames].
+- Rows: all fighters' rows as PCSX2 except list 19 60 (907's throw: the PS2 reads the pad mirrored after it; its camera
+  trace queued: `re/session25.py` -> t4core/t25s/l19_60.json, chained after session24.py); juggles Christie 135 (the wall
+  entry a frame late; session24's c135 trace pending). King 133 deals 27 of PCSX2's 31 (row as PCSX2).
+
+## Job t4core29 (2026-12-04): King 133's damage, the walls' pair move, Eddy and Miharu [C, V where marked]
+- **King 133 (Giant Swing) deals 31 on the PS2, 27 in ours: not a scaling.** The last throw 1069 puts the dummy in 1070,
+  whose entries (frames 1-14) go to 1071 on wall contact (requirements 0x70 4 / 0x6F 4, 2, 8); 1071 deals its own 31
+  (time effect 0x8001: 0x23 31), 1070 its 27 at frame 22 (0x23 27). PCSX2's dummy takes 1071 at its frame 4 [V
+  t22/r_king.json row 133 frame 862]; ours never touches a wall: from the chain's second throw on (1052 / 1053) ours
+  puts the partner's root on its anchor (class 0x1C00 -> 0x1A14E8: root = +0x14 when +0x4C is 0 or 6, +0xE00 for 1-5,
+  7) 1-8 m from the thrower's, while PCSX2's two roots stay equal through 1053 / 1055 / 1059 / 1068, and the pair moves
+  1.27 m along x in 1067 (frames 71-84, 122-124, 163-164: the walls). Next: `re/session26.py` (re/trace29.py: both
+  fighters' +0x14, +0xE00, +0x4C, +0x324, +0x650, +0x14C, +0x188, +0x193) -> t4core/t29/k133.json.
+- **0x1B8F00** (after the poses): a pair, a throw (either +0x14C != 0) with both +0x188 set, or either's +0x193, both
+  move root and hips by the longer of the two walls' corrections +0x650 (x, z); else each by its own. +0x188 = 1 at
+  each switch (0x1A2A2C), effect 0x4D p; +0x193 = 0 at each switch (0x1A2A9C), effect 0x4E p (table 0x30CA50). Ported
+  and tried (t4core/t29/pair_wall.patch): no row or damage changes, but with the partner's root as above it carries
+  King 2.8 m off PCSX2's root in 1054: held until the partner's root is fixed. A third fighter (0x25CB18) not read.
+- **0x1A1AE0** (+0x288) needs an entry with a requirement code in 0xEB-0xF8 (0x1B51B0 / 0x1B51F8); 1067 -> 1069 is a
+  plain one, so it is not this.
+- **Rows audit**: every list's rows with a demonstration are in the rows fixture except **Eddy (slot 34) and Miharu
+  (31)**: their lists are their own (blocks 1, 5, 7, 8, 15 differ from Christie's / Xiaoyu's; same rows and demos).
+  Lists of one bytes: Panda = Kuma, Violet = Lee, Combot (72) = Kazuya, costumes s + 1. `re/session27.py` (after
+  session26): practice states 43 / 44 by `re/mksel.py` (P1SLOT), then `re/trace22.py` of every row -> t4core/t22/r_eddy /
+  r_miharu.json; then fixture16.py `eddy=t22/r_eddy:34 miharu=t22/r_miharu:31` and their checks in the rows test.
+- Still open: list 19 60 (`re/session25.py`), Christie 135 juggles (session24's c135); both queued behind other jobs.
+
+## Job t4core30 (2026-12-04): chain throws' roots, the partner's given move, parries read [C, V where marked]
+- **Into class 0x1C00** (0x1A3994): a partner already (+0x14C < 0) of a throw still going (the opponent's +0x14C != 0)
+  keeps its root unless the new move has +0x28 bit 6 or the old one (+0xC0) bit 8; else 0x1A14E8 (+0x14 for +0x4C 0 / 6,
+  +0xE00 for 1-5, 7) and +0x2BC = 0. [V King 133: both roots equal through 1052-1068 as PCSX2's, were 1-8 m apart]
+- **A throw's given move** (0x1A6B50): 0x1A19B8 makes the hit record's +0x34 the partner's waiting entry (+0x334, class
+  0x1ED6, due at frame 1, +0x94 = 1) before the partner's step 0x1A2740, so the step takes it instead of the old move's
+  end entry (King 133's dummy: 1068's end entry 1070 by class 0 had cleared +0x14C, and 0x1ED6 then turned it round).
+  [V King 133: 1069's roots as PCSX2's from frame 1 (-26186, 1534 -> -26090, 1609)]
+- **0x1B8F00 ported** (t29/pair_wall.patch): the 1067 pair move along x matches PCSX2's (71-84, 122, 163). King 133's
+  31 still open: PCSX2's dummy takes 1071 at 1070's frame 4 by wall contact (0x70 4 / 0x6F 4, 2, 8), ours has no contact
+  there (roots equal to PCSX2's to frame 3); session26's trace29 (+0x650, contact) decides it. Rows: no change.
+- **Parries / reversals** (ported, `moves::Att`; checked only by `steves_296_parries_a_punch`, not PCSX2's): 0x1A63B8 after the hit tests (0x1A6F80, 0x1B1068) and before the reactions
+  and damage (0x1A6E60 -> 0x1A5F68), both fighters (P1 first on odd gp-0x6B54), not with a third fighter (0x25CB18):
+  0x1A1AE0 clears +0x288; a fighter hit this frame (+0x254) walks its current move's list at its frame (0x1A0888: the
+  window, the command 0x19DEA0, only entries with a requirement code 0xEB-0x7FFF (0x1B51B0), all requirements 0x1A4620,
+  effects 0x1A05E0; a class 0x2400 entry is passed over); the first makes the waiting entry (+0x328 / +0x334 / +0x322
+  = its frame +0x12 / +0x324 by 0x1A0D00) and cancels the hit: +0x254, +0x256, +0x257, +0x2AC, +0x173 and the
+  attacker's +0x258 / +0x174 cleared (0x1A4DD8). Without a code 0xF9-0x7FFF in it (a reversal) +0x288 = the attacker's
+  +0x152 / 2 + 25, which the switch (0x1A2AB8) makes my +0x152 instead of the hit record's.
+  Codes (0x1B5300, table 0x30C130; s me, o the attacker; "facing" = s+0x82 < 0x2AAA and o+0x82 < 0x2AAA, "behind" =
+  s+0x82 < 0x2AAA and o+0x82 >= 0x5556): 0xEB s+0x254 and facing; 0xEC / 0xED / 0xEE o+0x189 == 0, facing, o+0x154
+  0x412 (high) / 0x217 (mid) / 0x10F (low) and 0x1B4ED8(o's move +0x2C bytes, p); 0xEF high or mid; 0xF0 o's move
+  number (+0xC0 +0x14) == p and facing; 0xF1 facing and o's move number in my list at header +0x13C from index p (0x1B5138,
+  up to 0); 0xF2 s+0x254 and behind; 0xF3-0xF8 as 0xEC-0xF1 with behind (0xF3-0xF6 also o+0x189 == 0). 0xF9-0x106 as
+  0xEB-0xF8 (parries: no +0x288). 0x1B4ED8 (table 0x30C0D0, p 0-0x14; p 0 true): any of the move's 4 limb bytes +0x2C
+  in p's set (`moves::limbs`: p 8 8, 0x37-0x45; p 0xC 0xC, 0x46-0x54; ...; others b == p). +0x189 is effect 0x4F's.
+  Lists: every fighter's 0xF1 entries in moves ~150 / ~165 (lists from index 307 / 561 / 597), Steve 296 / Bryan 624-625
+  0xEF, Marduk 522 0xFA (high parry), 362 0xFF, Heihachi 473 0xF8. Rows: PCSX2 practice cannot make the dummy attack
+  (no pad on port 1, t4fx9 notes); a driver needs the dummy's action recording or a cheat giving port 1 the pad.
+- PCSX2 drivers dry-run checked: session26 (trace29 args, state 34 / slot 12), session27 (mksel 8 / 34 -> 43, 7 / 31 ->
+  44 from state 25; trace22 'all': 146 / 127 demonstrated rows as its counts), all compile. session24 done 04:53
+  (t24/c135, k25, k25_hit, y14_hit, n57_hit, no missed frames); 25 -> 26 -> 27 wait on the LOCK / QUEUE.

@@ -523,6 +523,12 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 // runtime node effects (stage::Fx): scroll per frame in TEX0 page units, fades in metres
                 node["extras"]["ps2_fx"] = json!({"flags": f.flags, "a": f.a, "b": f.b, "near": f.near * scale, "far": f.far * scale,
                     "du": f.du, "dv": f.dv, "axis": axis});
+                if f.flags & 0x20 != 0 {
+                    // (the ghost's span and floor, its x axis and origin: 0x1816EC)
+                    let ex = &mut node["extras"]["ps2_fx"];
+                    (ex["half"], ex["low"], ex["side"]) = (json!(f.half * scale), json!(f.low), json!(f.x));
+                    ex["origin"] = json!([f.t[0] * scale, f.t[1] * scale, f.t[2] * scale]);
+                }
             }
         }
         if recv_ids.contains(&lod) && !far {
