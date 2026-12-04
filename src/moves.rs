@@ -3224,8 +3224,10 @@ impl EventCamera {
     /// when the thrower's throw or camera code is over and the points stand past 600 mm apart flat (shots), when the
     /// counts stepped on (0x218EC0) or the code changed; a shot at once when the throw turned round (0x218E58), a
     /// scripted camera then ends too (0x219A38), or after its end with neither in a throw.
-    /// shortcut: the floor is the fight camera's eye's, and a scripted camera's ease-in (+0x20: a thrower's count past
-    /// 1 seeing it as the fight camera does, by its place) and its picture are left out; upgrade with tracks 0-2
+    /// A scripted camera on its first frame with the thrower's count past 1 that looks the fight camera's way eases in
+    /// over 60 frames (+0x20).
+    /// shortcut: the floor is the fight camera's eye's, and a scripted camera's picture is left out; upgrade with tracks
+    /// 0-2
     fn step(&mut self, f: &Fight, rand: &mut Rand) -> bool {
         let (a, b) = (&f.p[0], &f.p[1]);
         let s7 = if self.pairs[1] > 0 {
@@ -3272,6 +3274,15 @@ impl EventCamera {
             };
             self.fov = f32::from(v[6]) * 0.95 * 0.01;
             let mut share = 1.0 - f32::from(v[7]) * 0.000_125;
+            // (0x219710: on its first frame with the thrower's count past 1, a camera looking the fight camera's way
+            // (+0x20) eases in over 60 frames)
+            if self.frames == 0 && s7.is_some_and(|t| f.side(t).0.pair >= 2) {
+                let dir = |p: [f32; 3], a: [f32; 3]| crate::ik::normalize([a[0] - p[0], a[1] - p[1], a[2] - p[2], 0.0]);
+                self.cut = crate::ik::dot(dir(self.place, self.at), dir(f.cam.place, f.cam.at)) > 0.0;
+            }
+            if self.cut && self.frames < 60 {
+                share *= self.frames as f32 / 60.0;
+            }
             if self.ending != 0 {
                 share *= 1.0 - self.ending as f32 / 60.0;
             }
