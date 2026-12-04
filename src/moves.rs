@@ -4316,11 +4316,11 @@ mod tests {
         check("heihachi", 52, 67)?;
         check("bryan", 48, 89)?;
         check("lee", 60, 92)?;
-        check("list19", 76, 66)?;
+        check("list19", 76, 67)?;
         // (Eddy and Miharu, session 32: their own lists, Eddy on practice stage 9; Eddy's 98 / 109 and Miharu's 23 / 94
-        // differ by a hit at the reach's edge)
-        check("eddy", 34, 142)?;
-        check("miharu", 31, 123)?;
+        // traced again in session 33 by re/trace33.py, the PINE-timed rows' stance frames a frame off)
+        check("eddy", 34, 144)?;
+        check("miharu", 31, 125)?;
         // Steve's rows from 2.5 m: the same moves, the hits only where his steps took him into reach
         check("steve_far", 64, 16)?;
         let (steve, _) = rows(64, "steve")?;
