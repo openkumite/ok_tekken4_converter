@@ -1502,3 +1502,7 @@ parity (gp-0x6B54 & 1: P1 first when odd). gp = 0x35F270 (entry 0x1800DC). Fight
   hit); Marduk's low parry at delay 18 (the pad met a doubled frame). List 19 60: PCSX2's screen side flips to the right
   at 907 frame 112 as the throw's camera turns (yaw 64980 -> 88644 -> 23107, `t4core/t25s/l19_60.json`), ours keeps the
   fight camera: the throws' event camera is not ported.
+- **Eddy (34) and Miharu (31) in the rows test** [V PCSX2 session 32: practice states 43 / 44 by `re/mksel.py`, every
+  COMMAND LIST row by `re/trace22.py`, `re/fixture16.py`]: Eddy 133 of 144 rows, Miharu 123 of 125 (2 rows each missed
+  frames). What differs: Eddy's rows ending back in 122 where ours stays in 336 (28, 78, 98, 109, 115, 116, 132-136,
+  with an extra late hit), Miharu's 23 (759 ends in 124, ours a hit) and 94 (277 -> 124 -> 1163, ours 1162).
