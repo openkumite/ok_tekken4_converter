@@ -688,13 +688,15 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
 /// in the same layout), the ARCADE / TIME ATTACK select (with their RESULTS) and the PRACTICE select (Europe's 21
 /// screens are files 1389-1409, each its title's picture first: STORY BATTLE 1391 ... MEMORY CARD 1408).
 /// shortcut: Europe's files only (the NTSC select layouts are not located); upgrade with SLUS-203.28's.
-const FRONT_SCREENS: [(&str, u16); 7] = [
+const FRONT_SCREENS: [(&str, u16); 8] = [
     ("frame", 59),
     ("mode_select", 1399),
     ("vs_select", 1393),
     ("arcade_select", 1392),
     ("practice_select", 1396),
     ("freestyle", 1401),
+    // (PRACTICE's fight HUD: the DAMAGE line and the rest of the layout 0x24E120 draws, gp-0x5084)
+    ("practice_hud", 1389),
     // (THEATER, NTSC 1113: its 81 pictures, the title's an 8 x 8 first)
     ("theater", 1402),
 ];
