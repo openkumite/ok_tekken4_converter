@@ -1506,3 +1506,42 @@ parity (gp-0x6B54 & 1: P1 first when odd). gp = 0x35F270 (entry 0x1800DC). Fight
   COMMAND LIST row by `re/trace22.py`, `re/fixture16.py`]: Eddy 133 of 144 rows, Miharu 123 of 125 (2 rows each missed
   frames). What differs: Eddy's rows ending back in 122 where ours stays in 336 (28, 78, 98, 109, 115, 116, 132-136,
   with an extra late hit), Miharu's 23 (759 ends in 124, ours a hit) and 94 (277 -> 124 -> 1163, ours 1162).
+
+## Job t4core33 (2026-12-04): deterministic traces, the throws' event cameras, the strong hit, Eddy and Miharu [C, V where marked]
+- **Deterministic PCSX2 traces** (`re/trace33.py`, `re/session33.py`): the PINE loop of trace4 / trace31 wrote the pads when
+  it saw a new frame, so a pad could land a frame late, and read each record while the game ran its frame (fields of
+  two frames); the practice restart and the placement also started each run at another stance frame (Xiaoyu's 112
+  mid:4 at frames 80 / 93 / 101: 847 / 848 / 848). Now a cheat makes the pad accessor 0x221E88 jump to a routine at
+  0xEF000 (a page of its own: PINE writing to a page the recompiler holds as code killed PCSX2, SIGBUS in its PINE
+  thread): pad = u16 0xF0000 + 0x8000 port + 2 k for k = gp-0x6B54 - u32 0xFFF80 below u32 0xFFF84, and for port 0 it
+  stores the count at 0xFFF90 and waits until 0xFFF94 holds it, so each record is read while the game stands at its
+  frame's start (the main loop reads the pads, 0x197900, before the fight frame counts, 0x19A6A4: record j holds the
+  frames of pads 0..j-1). Runs start from placed save states (slots 45-50). Three runs of a trace are the same record
+  for record, the rand() seed (0x3056E8 +0x58) too [V Xiaoyu 112 mid:4 x 3: 848; list 19 60, Marduk p:low:18, Lei 50
+  high:4 x 2]. `re/parry_fixture.py` takes them as D rows in place of the PINE-timed rows of the same ROW:ATTACK:DELAY;
+  `re/fixture33.py` makes rows fixture rows from them (T33_LOOK: the look-at globals and P1's variables at record 0).
+- **The strong hit's frame term** (0x1A4A18, +0x2C): d x 12 / 10 + (the defender's +0x152 x 3 / 10) x 3 / 10 x its
+  frame / (its move's first active frame +0x30, or the frame when past it): DIV1 at 0x1A4B64 (was x frame / 10) [V Lei
+  50 against a jab in 222's start-up: 7 x 0.8 = 5 dealt (+0x286), his launch's pushback 27 a frame as PCSX2's +0x2E8].
+- **Requirements 0x7B-0x7E** (0x1B6668..0x1B6688): my +0x42 == / != p, the opponent's +0x42 == / != p. +0x40 is the slot
+  row's id (+8 of 0x30F080's 28-byte rows), +0x42 its +0 (Miharu 0x12 / 7, Eddy 0x13 / 8, Combot 0 / 0x12, list 19 0xE).
+- **The throws' event cameras** (0x21F998 -> 0x21F6D0 -> 0x21F1D8) [C, V list 19 60, `t4core/t33/list19.json` with
+  T33_CAM]: the entry's id by the thrower's own screen side (0x21F924: +0x19F of the thrower, was read as the
+  opponent's); ids from 30 are scripted cameras (type 2, 0x2192B8 / 0x219398): the bank Europe's file 65 (RAM 0x5D2240,
+  4 tracks: place, look-at, field of view, share), the base the partner's root and floor turned by 0x4000 - its facing
+  (+0x40 / +0x50, again each frame of the throw), tracks 0 / 1 x 2.5 turned over by flags 0x100 / 0x200, field of view
+  track 2 x 0.95 / 100, share 1 - track 3's x / 8000 (eased out over 60 once it ends; its frame +0x08 one a frame, mode 0
+  at the motion's end). A share that jumps past 0.99 from under 0.01 (or back) sets the fight camera's restart (+0x3C,
+  0x2178E0), a shot's cut too (0x21A2C8); while a scripted camera runs (the slots' modes OR to 2, 0x217D58) the fight
+  camera is placed at once each frame. A slot whose share is past 0.99 (+0x18) gives the fight camera's yaw
+  (0x217D2C..0x217F70): the points' line turned by where the shown camera stands against P1 seen from between the
+  points, 25 degrees (0x11C7) on P1's side, 0x4000 - the angle between 65 and 90 degrees, on the right 0x8000 more (past
+  90 degrees 0x6E39). P1's screen side (0x216E30) is from the shown camera (0x182A80: the picture's matrix). [V list 19
+  60: slot mode 2 id 0x102 (258 = 0x120 - 30, entry 1 of code 199 by rand() 1227676395 from the traced seed) from 907
+  frame 2, its share 1 at frame 20 with +0x3C, the fight camera's yaw line + 0x11C7 from frame 21, P1's +0x19F right
+  from frame 97 as the scripted camera passes round; the row's moves as PCSX2's with its pick]. The rows fixture holds
+  the entries PCSX2 picked (`picks`) where a row's throw has a choice. Left out: the scripted cameras' ease-in (+0x20,
+  a thrower's count past 1) and the entries' floor tests (0x18A228, flags 0x10 / 0x20).
+- Rows: all of every list as PCSX2 played them, Eddy and Miharu's included [V Eddy 98 / 109 and Miharu 23 / 94 traced
+  again deterministically: ours plays them as PCSX2 from their stance frames; the PINE-timed rows' start frames were a
+  frame off]. Parries: 571 of 571.

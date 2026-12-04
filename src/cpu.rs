@@ -35,8 +35,9 @@ fn u32_(elf: &[u8], va: usize) -> Option<u32> {
 
 /// `t4/camera.json`: the event cameras' table (0x31A4C0, read by 0x21F6D0) by a fighter's camera code +0x168 (0..0xD6):
 /// `events[code]` its entries `[flags, weight, id with P1's opponent on the left, on the right]` (an id under 30 a shot
-/// of 0x219BB0, else motion id - 30 of the scripted cameras' bank).
-pub fn cameras(elf: &[u8]) -> Option<Value> {
+/// of 0x219BB0, else motion id - 30 of the scripted cameras' bank); `scripts[k]` scripted camera k's tracks
+/// ([`script_tracks`]) for each k the table names.
+pub fn cameras(elf: &[u8], bank: &[u8]) -> Option<Value> {
     let events = (0..0xD6)
         .map(|v| {
             let (p, n) = (u32_(elf, 0x31_A4C0 + 8 * v)? as usize, u32_(elf, 0x31_A4C4 + 8 * v)?);
@@ -45,7 +46,34 @@ pub fn cameras(elf: &[u8]) -> Option<Value> {
                 .collect()
         })
         .collect::<Option<Vec<Vec<Vec<u16>>>>>()?;
-    Some(json!({ "events": events }))
+    let ids: std::collections::BTreeSet<u16> =
+        events.iter().flatten().flat_map(|e| e.iter().skip(2).copied()).filter(|&id| id >= 30).collect();
+    let scripts: serde_json::Map<String, Value> =
+        ids.iter().filter_map(|&id| Some(((id - 30).to_string(), json!(script_tracks(bank, id - 30)?)))).collect();
+    Some(json!({ "events": events, "scripts": scripts }))
+}
+
+/// The scripted cameras' bank (Europe's file 65, loaded to 0x5D2240 by 0x229984: u16 1, u16 count, u16 4 tracks, u16,
+/// count x u32 offsets; motions as the fighters', 4 tracks: place, look-at, field of view, share).
+pub const CAMERA_BANK: u16 = 65;
+
+/// Scripted camera `k`'s tracks per frame as 0x219398 samples them at its frame +0x08 (0x1856B8): `[place x, y, z,
+/// look-at x, y, z, field of view, share]` (track 0, track 1, track 2's x, track 3's x: its share of the picture is
+/// 1 - x / 8000).
+pub fn script_tracks(bank: &[u8], k: u16) -> Option<Vec<[i16; 8]>> {
+    let u16_at = |b: &[u8], o: usize| b.get(o..o + 2).and_then(|v| v.try_into().ok()).map(u16::from_le_bytes);
+    if bank.len() < 8 || u16_at(bank, 0)? != 1 || k >= u16_at(bank, 2)? {
+        return None;
+    }
+    let o = bank.get(8 + 4 * usize::from(k)..12 + 4 * usize::from(k))?;
+    let m = bank.get(u32::from_le_bytes(o.try_into().ok()?) as usize..)?;
+    let frames = usize::from(u16_at(m, 0)?);
+    (0..frames)
+        .map(|f| {
+            let t = crate::motion::sample_n(m, f, 4, |_| 2);
+            Some([*t.first()?, *t.get(1)?, *t.get(2)?, *t.get(3)?, *t.get(4)?, *t.get(5)?, *t.get(6)?, *t.get(9)?])
+        })
+        .collect()
 }
 
 /// A step input record (`u16 ?, u16 steps, u32 first step`): its steps.
@@ -115,8 +143,18 @@ mod tests {
         );
         assert_eq!(v["inputs"]["dash"], serde_json::json!([0x20, 0x40, 0x20, 0x40, 0x20, 0x20, 0x20]));
         // (Marduk's throw 77, code 0x1B: shot 20 or 25, as PCSX2's mode 3 id 20, t4eng17/ps/m8_marduk.json)
-        let c = super::cameras(&a.elf).ok_or_else(|| anyhow::anyhow!("no camera table"))?;
+        let mut a = a;
+        let bank = a.read(super::CAMERA_BANK)?;
+        let c = super::cameras(&a.elf, &bank).ok_or_else(|| anyhow::anyhow!("no camera table"))?;
         assert_eq!(c["events"][0x1B], serde_json::json!([[1, 100, 20, 20], [1, 100, 25, 25]]));
+        // (list 19's throw 907, code 199: scripted 0x11E-0x121; 258's share jumps to the camera's at its frame 17)
+        assert_eq!(c["events"][199], serde_json::json!([[0x22, 47, 0x11E, 0x11F], [0x72, 47, 0x120, 0x121]]));
+        assert_eq!(
+            c["scripts"]["258"].as_array().map(|s| (s.len(), s[16][7].clone(), s[17][7].clone())),
+            Some((160, 8000.into(), 0.into()))
+        );
+        assert_eq!(c["scripts"]["258"][17], serde_json::json!([820, 2872, 1320, -94, 651, 18, 4000, 0]));
+        assert_eq!(c["scripts"].as_object().map(serde_json::Map::len), Some(414));
         assert_eq!(
             c["events"].as_array().map(|e| e.iter().map(|v| v.as_array().map_or(0, Vec::len)).sum::<usize>()),
             Some(709)

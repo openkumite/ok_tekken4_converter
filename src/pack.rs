@@ -25,7 +25,8 @@
 //!                                movies (ipu.rs: the title's 235, the select's sky 246)
 //! assets/t4/cpu.json            the CPU's data (cpu.rs, Europe's discs): the difficulty's parameters, the bodies' reach,
 //!                                the characters' own inputs
-//! assets/t4/camera.json         the event cameras' table by camera code (cpu.rs, Europe's discs)
+//! assets/t4/camera.json         the event cameras' table by camera code and the scripted cameras' share tracks (cpu.rs,
+//!                                Europe's discs)
 //! assets/t4/video/NN.avi, NN.flac  the movies (movie.rs; NN its number: 01 the opening), `movies.json` ([`movies`])
 //! assets/stages/stage_SSS_pK.glb, stage_SSS_motions_K.glb  arena SSS's people (SSS = 200 + NN, OpenKumite's id) as
 //!                                Tekken Tag's background characters ([`people`]), the manifest's `people` their scripts
@@ -41,7 +42,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 11;
+pub const FORMAT: i64 = 12;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -671,8 +672,9 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         front(&mut a, &songs, skip, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
         let cpu = crate::cpu::export(&a.elf).ok_or_else(|| anyhow!("the CPU's tables are out of the executable"))?;
         out.write("assets/t4/cpu.json", &serde_json::to_vec(&cpu)?)?;
-        let cameras =
-            crate::cpu::cameras(&a.elf).ok_or_else(|| anyhow!("the event cameras' table is out of the executable"))?;
+        let bank = a.read(crate::cpu::CAMERA_BANK)?;
+        let cameras = crate::cpu::cameras(&a.elf, &bank)
+            .ok_or_else(|| anyhow!("the event cameras' table is out of the executable"))?;
         out.write("assets/t4/camera.json", &serde_json::to_vec(&cameras)?)?;
         crate::story_pack::export(&mut a, if skip.contains(&"music") { &[] } else { &songs }, &mut |f, b| {
             out.write(&format!("assets/{f}"), b)
