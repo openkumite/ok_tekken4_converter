@@ -1457,3 +1457,21 @@ parity (gp-0x6B54 & 1: P1 first when odd). gp = 0x35F270 (entry 0x1800DC). Fight
 - PCSX2 drivers dry-run checked: session26 (trace29 args, state 34 / slot 12), session27 (mksel 8 / 34 -> 43, 7 / 31 ->
   44 from state 25; trace22 'all': 146 / 127 demonstrated rows as its counts), all compile. session24 done 04:53
   (t24/c135, k25, k25_hit, y14_hit, n57_hit, no missed frames); 25 -> 26 -> 27 wait on the LOCK / QUEUE.
+
+## Job t4core31 (2026-12-04): the stun and recovery, parries and reversals on PCSX2 [C, V where marked]
+- **P2 on port 2 in PCSX2**: the pad accessor 0x221E88 (the only reader, 0x197928, of both ports' buttons) patched to
+  read 0xFFF00 + 0x14 port (cheat lines 20221E8C 3C020010, 20221E94 2442FEF0, `re/session31.py`); P2 made human
+  (+0x19D = 0) keeps +0x3E = 1 and plays the pad at 0xFFF14. A human P2's pad is mirrored on the right as P1's [V: d/f+1
+  from 0xC000 / 0xC080 enters each fighter's d/f + 1].
+- **Stun +0x2C2 / recovery +0x2C4** [C, V]: 0x1A0DC0 at the switch of classes 0x18-0x1F (0x1A3F20..0x1A40FC; 0x19 then
+  clears the stun) and 0x2000 (0x1A3174): stun = min(stun / 2 + the hit's damage +0x286, 0x42) (0 when the old move has
+  +0x28 bit 2), recovery = the new move's frame count byte; a throw partner's class 0x1C00 (0x1A4234 -> 0x1A0E20):
+  recovery = the thrower's taken move's +0x1F + my move's frames, or its frames, at most 300, the stun within 0x22..0x42.
+  The update (0x1B0A18) counts the recovery down (0 on a hit +0x257), then the stun while the recovery is under 31.
+  Requirement 0x51 = both 0, 0x52 = not. [V: Paul's reversal throw: the thrown 34 holds 3 frames before 39 as PCSX2's;
+  Jin's / Paul's throws all 1238 / 1194 frames, Christie's turns 3930 / 3934, session 15 Christie / Paul all frames]
+- **Parries / reversals** [V PCSX2 session 31, trace `t4_parries.json`, `re/trace31.py`]: P1 plays Steve 80, Law 79, Jin
+  55, Paul 55, Bryan 73, Xiaoyu 110 / 112, Nina 83; P2 attacks high (1), mid (d/f+1) or low (d+4) at delays 0-36:
+  174 of 178 traces frame-exact in both fighters' moves (28 parried or reversed); reversal damage = the attacker's / 2 +
+  25 (Paul 27 / 30). Both jabbing at once on odd and even frames: both hit as ours. Open: Xiaoyu's 4 at a window's edge
+  (the hit a frame from 765 -> 766 / 525 -> 526); a parry against a parry-capable attacker on the same frame not traced.
