@@ -33,6 +33,21 @@ fn u32_(elf: &[u8], va: usize) -> Option<u32> {
     at(elf, va, 4)?.try_into().ok().map(u32::from_le_bytes)
 }
 
+/// `t4/camera.json`: the event cameras' table (0x31A4C0, read by 0x21F6D0) by a fighter's camera code +0x168 (0..0xD6):
+/// `events[code]` its entries `[flags, weight, id with P1's opponent on the left, on the right]` (an id under 30 a shot
+/// of 0x219BB0, else motion id - 30 of the scripted cameras' bank).
+pub fn cameras(elf: &[u8]) -> Option<Value> {
+    let events = (0..0xD6)
+        .map(|v| {
+            let (p, n) = (u32_(elf, 0x31_A4C0 + 8 * v)? as usize, u32_(elf, 0x31_A4C4 + 8 * v)?);
+            (0..n.min(64) as usize)
+                .map(|k| (0..4).map(|i| u16_(elf, p + 8 * k + 2 * i)).collect::<Option<Vec<u16>>>())
+                .collect()
+        })
+        .collect::<Option<Vec<Vec<Vec<u16>>>>>()?;
+    Some(json!({ "events": events }))
+}
+
 /// A step input record (`u16 ?, u16 steps, u32 first step`): its steps.
 fn steps(elf: &[u8], rec: usize) -> Option<Vec<u32>> {
     let (n, first) = (u16_(elf, rec + 2)?, u32_(elf, rec + 4)? as usize);
@@ -99,6 +114,13 @@ mod tests {
                 .any(|o| o[0] == 13 && o[2] == 0x9CAA && o[3] == serde_json::json!([0x20, 0x40, 0x20, 0x4, 0x8_0008]))
         );
         assert_eq!(v["inputs"]["dash"], serde_json::json!([0x20, 0x40, 0x20, 0x40, 0x20, 0x20, 0x20]));
+        // (Marduk's throw 77, code 0x1B: shot 20 or 25, as PCSX2's mode 3 id 20, t4eng17/ps/m8_marduk.json)
+        let c = super::cameras(&a.elf).ok_or_else(|| anyhow::anyhow!("no camera table"))?;
+        assert_eq!(c["events"][0x1B], serde_json::json!([[1, 100, 20, 20], [1, 100, 25, 25]]));
+        assert_eq!(
+            c["events"].as_array().map(|e| e.iter().map(|v| v.as_array().map_or(0, Vec::len)).sum::<usize>()),
+            Some(709)
+        );
         Ok(())
     }
 }
