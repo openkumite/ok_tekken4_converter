@@ -527,7 +527,14 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                     // (the ghost's span and floor, its x axis and origin: 0x1816EC)
                     let ex = &mut node["extras"]["ps2_fx"];
                     (ex["half"], ex["low"], ex["side"]) = (json!(f.half * scale), json!(f.low), json!(f.x));
-                    ex["origin"] = json!([f.t[0] * scale, f.t[1] * scale, f.t[2] * scale]);
+                }
+                if f.flags & 0x38 != 0 {
+                    node["extras"]["ps2_fx"]["origin"] = json!([f.t[0] * scale, f.t[1] * scale, f.t[2] * scale]);
+                }
+                if f.flags & 0x18 != 0 {
+                    // (the near fade's depths and screen radius: 0x181A70 / 0x181C04)
+                    let ex = &mut node["extras"]["ps2_fx"];
+                    (ex["gone"], ex["shift"], ex["gain"], ex["radius"]) = (json!(f.gone * scale), json!(f.shift * scale), json!(f.gain), json!(f.radius * scale));
                 }
             }
         }
