@@ -2537,10 +2537,12 @@ impl<'a> Fighter<'a> {
                 let [first, last, f] = self.opp_act;
                 f as i32 <= last as i32 + i32::from(p as i16) || first == 0
             }
-            // (0x1B6658..) the opponent's +0x40 == / != p; my +0x42 == p (+0x42 taken as +0x40: they differ for 0xB / 0x11 only)
-            0x79 => self.opp_char == p,
-            0x7A => self.opp_char != p,
+            // (0x1B6658..) the opponent's +0x40 == / != p; my / the opponent's +0x42 == / != p (+0x42 taken as +0x40: they
+            // differ for Miharu 0x12 / 7, Eddy 0x13 / 8 and Combot 0 / 0x12 only, none of them the lists' p 4 / 0xE)
+            0x79 | 0x7D => self.opp_char == p,
+            0x7A | 0x7E => self.opp_char != p,
             0x7B => self.character == p,
+            0x7C => self.character != p,
             0x7F => p == 0,
             0xC6 | 0xC7 => p == 0,
             0x8A..=0x90 => v(c - 0x8A) >= p,
@@ -3227,14 +3229,15 @@ impl<'a> Fight<'a> {
             let guarded = (o.guard | o.guards()) & s.level != 0;
             s.blocked = guarded;
             // (0x1A48F8 +0x2C -> +0x25A: the defender in its attack's start-up, or either one's +0x2C8; 0x1A4A18 then deals
-            // d x 12 / 10 + 3 / 10 of the defender's own damage, that by its frame / 10 without a +0x2C8)
+            // d x 12 / 10 + 3 / 10 of the defender's own damage, that x 3 / 10 by its frame over its first active one (or
+            // the frame past it) without a +0x2C8: DIV1 at 0x1A4B64)
             let act = o.l.mv(o.mv, 12).unwrap_or(0) & 0xFF;
             let own = o.dmg;
             let strong = !guarded && (own != 0 && o.frame < act || o.nog > 0 || s.nog > 0);
             let d = if strong {
                 let fr = if act == 0 || act < o.frame { o.frame } else { act };
                 let b = own * 3 / 10;
-                d * 12 / 10 + if o.nog > 0 || s.nog > 0 { b } else { b * 3 / 10 * fr / 10 }
+                d * 12 / 10 + if o.nog > 0 || s.nog > 0 { b } else { b * 3 / 10 * o.frame / fr.max(1) }
             } else {
                 d
             };
@@ -3619,7 +3622,7 @@ mod tests {
         // the practice arenas the traces were made on (the Jungle, the Beach, the Underground, the Airport) and the players'
         // costumes
         let mut arenas =
-            [3, 5, 8, 0, 1, 2].map(|n| practice_arena(&mut a, n)).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
+            [3, 5, 8, 0, 1, 2, 9].map(|n| practice_arena(&mut a, n)).into_iter().collect::<anyhow::Result<Vec<_>>>()?;
         // (the Beach's floor as the juggles take it: flat, the traces' roots at 0 over its 400 mm)
         if let (Some(beach), [_, flat]) = (arenas.get_mut(1), practice_floors(&mut a)?) {
             beach.0 = flat;
@@ -3629,6 +3632,7 @@ mod tests {
                 .into_iter()
                 .map(|s| Ok((s, practice_models(&mut a, s)?)))
                 .collect::<anyhow::Result<_>>()?;
+        let ids = crate::index::character_ids(&a.elf);
         let mut lists = |slot: u16| -> anyhow::Result<(Vec<u8>, Vec<u8>, crate::chr::Model)> {
             let list = a.read_keyed(rel.entry(320 + 6 * slot))?;
             Ok((list, motion_bank(&mut a, rel.entry(321 + 6 * slot))?, model(&mut a, rel.entry(322 + 6 * slot))?))
@@ -3689,6 +3693,9 @@ mod tests {
                         1
                     } else if p1[1] < -1000.0 {
                         0
+                    } else if p1[1] > 500.0 {
+                        // (Eddy's practice stage 9 in state 43: P1's root 1000 mm on in z)
+                        6
                     } else {
                         2
                     };
@@ -3702,10 +3709,10 @@ mod tests {
                     ps2[name]["facing"][k].as_u64().map_or(dir.wrapping_add(0x8000 * k as u16), |f| f as u16)
                 };
                 let turn = [f(0), f(1).wrapping_sub(0x8000)];
-                // (list 19 plays as character 0xE: +0x40 / +0x42 of both fighters in its practice state 42)
+                // (+0x40 is the slot row's id: list 19 0xE, Miharu 0x12, Eddy 0x13, as practice states 42-44 hold)
                 let mut fight = Fight::on(
                     &l,
-                    if slot == 76 { 0xE } else { slot / 4 },
+                    ids.get(usize::from(slot)).map_or(slot / 4, |&c| c as u16),
                     shape.each_ref(),
                     (start, dist as i32),
                     floor.map(|fl| (fl, p1, dir, turn.map(|t| t.wrapping_sub(dir)))),
@@ -3839,9 +3846,9 @@ mod tests {
         check("bryan", 48, 89)?;
         check("lee", 60, 92)?;
         check("list19", 76, 66)?;
-        // (Eddy and Miharu, session 32: their own lists; Eddy's ends back in 122 where ours stays in 336, Miharu's 23 / 94
-        // likewise)
-        check("eddy", 34, 133)?;
+        // (Eddy and Miharu, session 32: their own lists, Eddy on practice stage 9; Eddy's 98 / 109 and Miharu's 23 / 94
+        // differ by a hit at the reach's edge)
+        check("eddy", 34, 142)?;
         check("miharu", 31, 123)?;
         // Steve's rows from 2.5 m: the same moves, the hits only where his steps took him into reach
         check("steve_far", 64, 16)?;
@@ -5202,9 +5209,9 @@ mod break_tests {
         }
         println!("parries: {same} of {all} traces as PCSX2 played them ({parried} parried or reversed there)");
         // (what differs: Xiaoyu's 112 against d/f+1 at 4 frames, her 526's side on a quadrant's edge (21 units: the
-        // push-out a frame early by a 5 mm sphere, PCSX2 itself 848 or 847 run to run); Lei's 50 against a jab, his
-        // airborne 1 drifting 2 mm a frame; Marduk's low parry where a record's pad meets a frame the game ran twice)
-        anyhow::ensure!(same >= 550, "{same} of {all}");
+        // push-out a frame early by a 5 mm sphere, PCSX2 itself 848 or 847 run to run); Marduk's low parry where a
+        // record's pad meets a frame the game ran twice)
+        anyhow::ensure!(same >= 552, "{same} of {all}");
         Ok(())
     }
 }
