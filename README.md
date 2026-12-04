@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 10, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 11, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals), its people (`stages/stage_2NN_pK.glb`, `stage_2NN_motions_K.glb`, the
@@ -263,6 +263,10 @@ frame, chosen by the node flags at +0x60 of the converter's node record (the gam
 - 0x100 view-angle fade: d = XZ cosine between the view direction and the node's Z axis, a/b at +0x64/+0x68
   (all negated when a <= b), f = (d - b) / (a - b), eased 0.1 per frame.
 - 0x200 distance fade (only when the angle factor is 1): near/far at +0x6c/+0x70; near >= far fades in.
+- 0x10 / 0x08 near fade (0x181A70 / 0x181C04, only when the factor is 1): with 0x08 (or 0x10 while the node's origin
+  is behind the eye or within +0x80 of a fighter's hips on screen), a node whose origin's view depth less +0x78 is
+  nearer than the farther fighter's hips fades to (that depth - +0x74) / (their depth - +0x74) x +0x7c, at least 0
+  (ps2_fx `gone`, `shift`, `gain`, `radius`: Underground's crates vanish 2 m before the eye).
 The factor scales vertex alpha (RGB is never written); below 1/255 the node is hidden. Effect nodes keep their own
 glTF node with `extras.ps2_fx` and the gallery applies these per frame. On opaque geometry the same flags are the
 game's culling (draw distance, walls hidden from behind), so the gallery applies them there only with "Game draw

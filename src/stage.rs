@@ -165,10 +165,14 @@ pub struct Node { pub chunk: usize, pub chunk_end: usize, pub runtime: bool, pub
 /// - 0x20 ghost (0x1816EC, only when the angle fade gave 1): with a fighter (its hips, 0x2C75D0 + 0x30 k) beyond the
 ///   node's plane (world Z axis through `t`) from the eye and within the node's span on screen (its x axis `x` from
 ///   -half to half, +0x84), 1 - (how far in from either end) / (500 mm at its depth), the least, at least `low` (+0x88).
+/// - 0x10 / 0x08 near fade (0x181A70 / 0x181C04, only when the fades before gave 1): with 0x08, or with 0x10 when `t`
+///   is behind the eye or within `radius` (+0x80, at its depth) of a fighter's hips on screen x, the node whose `t` at
+///   view depth z, less `shift` (+0x78), is nearer than the farther fighter's hips (depth zf) fades to
+///   (z - shift - `gone`) / (zf - `gone`) x `gain` (+0x74, +0x7c), at least 0 (Underground's crates before the eye).
 /// The factor multiplies vertex alpha; below 1/255 the node is not drawn. RGB is never changed.
 /// `flow`: a Jungle stream tile's start x, and its row's span (mm; see retile_water).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub half: f32, pub low: f32, pub x: [f32; 3], pub t: [f32; 3], pub flow: Option<[f32; 3]> }
+pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub half: f32, pub low: f32, pub gone: f32, pub shift: f32, pub gain: f32, pub radius: f32, pub x: [f32; 3], pub t: [f32; 3], pub flow: Option<[f32; 3]> }
 
 /// Node table of a MAPTK4 section (offsets relative to the section start):
 ///   0x9c  u32 node count
@@ -257,9 +261,9 @@ fn nodes_map(s: &[u8]) -> Vec<Node> {
         let b = 0xa0 + 0xa0 * k;
         let flags = u(b + 0x60).unwrap_or(0) as u32;
         let g = |o: usize| s.get(o..o + 4).map(|v| f32::from_le_bytes(v.try_into().unwrap())).filter(|x| x.is_finite()).unwrap_or(0.0);
-        let fx = (flags & 0x720 != 0).then(|| Fx { flags, a: g(b + 0x64), b: g(b + 0x68), near: g(b + 0x6c), far: g(b + 0x70),
+        let fx = (flags & 0x738 != 0).then(|| Fx { flags, a: g(b + 0x64), b: g(b + 0x68), near: g(b + 0x6c), far: g(b + 0x70),
             du: if flags & 0x400 != 0 { g(b + 0xa4) } else { 0.0 }, dv: if flags & 0x400 != 0 { g(b + 0xa8) } else { 0.0 },
-            half: g(b + 0x84), low: g(b + 0x88), x: r[0], t, flow: None });
+            half: g(b + 0x84), low: g(b + 0x88), gone: g(b + 0x74), shift: g(b + 0x78), gain: g(b + 0x7c), radius: g(b + 0x80), x: r[0], t, flow: None });
         Node { chunk: c0, chunk_end, runtime, r, t, draw_dist: extra[k].0, centre, underlay: underlay[k], recv: recv[k], rig: rig[k], flags, fx, parent: local[k].3, t_local: local[k].2 }
     }).collect()
 }
