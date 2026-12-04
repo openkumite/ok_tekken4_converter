@@ -25,6 +25,7 @@
 //!                                movies (ipu.rs: the title's 235, the select's sky 246)
 //! assets/t4/cpu.json            the CPU's data (cpu.rs, Europe's discs): the difficulty's parameters, the bodies' reach,
 //!                                the characters' own inputs
+//! assets/t4/camera.json         the event cameras' table by camera code (cpu.rs, Europe's discs)
 //! assets/t4/video/NN.avi, NN.flac  the movies (movie.rs; NN its number: 01 the opening), `movies.json` ([`movies`])
 //! assets/stages/stage_SSS_pK.glb, stage_SSS_motions_K.glb  arena SSS's people (SSS = 200 + NN, OpenKumite's id) as
 //!                                Tekken Tag's background characters ([`people`]), the manifest's `people` their scripts
@@ -670,6 +671,9 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         front(&mut a, &songs, skip, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
         let cpu = crate::cpu::export(&a.elf).ok_or_else(|| anyhow!("the CPU's tables are out of the executable"))?;
         out.write("assets/t4/cpu.json", &serde_json::to_vec(&cpu)?)?;
+        let cameras =
+            crate::cpu::cameras(&a.elf).ok_or_else(|| anyhow!("the event cameras' table is out of the executable"))?;
+        out.write("assets/t4/camera.json", &serde_json::to_vec(&cameras)?)?;
         crate::story_pack::export(&mut a, if skip.contains(&"music") { &[] } else { &songs }, &mut |f, b| {
             out.write(&format!("assets/{f}"), b)
         })?;
@@ -688,13 +692,15 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
 /// in the same layout), the ARCADE / TIME ATTACK select (with their RESULTS) and the PRACTICE select (Europe's 21
 /// screens are files 1389-1409, each its title's picture first: STORY BATTLE 1391 ... MEMORY CARD 1408).
 /// shortcut: Europe's files only (the NTSC select layouts are not located); upgrade with SLUS-203.28's.
-const FRONT_SCREENS: [(&str, u16); 7] = [
+const FRONT_SCREENS: [(&str, u16); 8] = [
     ("frame", 59),
     ("mode_select", 1399),
     ("vs_select", 1393),
     ("arcade_select", 1392),
     ("practice_select", 1396),
     ("freestyle", 1401),
+    // (PRACTICE's fight HUD: the DAMAGE line and the rest of the layout 0x24E120 draws, gp-0x5084)
+    ("practice_hud", 1389),
     // (THEATER, NTSC 1113: its 81 pictures, the title's an 8 x 8 first)
     ("theater", 1402),
 ];
