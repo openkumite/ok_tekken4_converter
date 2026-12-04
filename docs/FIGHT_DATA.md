@@ -1475,3 +1475,30 @@ parity (gp-0x6B54 & 1: P1 first when odd). gp = 0x35F270 (entry 0x1800DC). Fight
   174 of 178 traces frame-exact in both fighters' moves (28 parried or reversed); reversal damage = the attacker's / 2 +
   25 (Paul 27 / 30). Both jabbing at once on odd and even frames: both hit as ours. Open: Xiaoyu's 4 at a window's edge
   (the hit a frame from 765 -> 766 / 525 -> 526); a parry against a parry-capable attacker on the same frame not traced.
+
+## Job t4core32 (2026-12-04): parries of every fighter, the opponent's +0x2C6, King's wall heading [C, V where marked]
+- **PCSX2 session 32** (`re/session32.py`, `re/trace32.py`: trace31 plus attacks d+1 / d+2 / d+3, row p = P1 taps d/f at
+  frame 20, and with T32_SPHERES / T32_TURN / T32_HEAD both fighters' spheres, turn state or walls' heading;
+  `re/parry_fixture.py` -> `t4_parries.json`): Lei 24 / 61 / 50, King 67, Heihachi 50, Marduk 16 / 47 / 48 against
+  high / mid / low; every fighter's low parry (the 16 entries of moves ~150-203: 0xF1 lists from 307 / 561 / 597 and
+  0xEE) against d+4 and the low its lists hold (d+3; Marduk d+1, Miharu d+2); Xiaoyu 110 / 112 again (rows S / T).
+  550 of 555 traces as PCSX2 (73 parried or reversed). Violet = Lee and Combot = Kazuya (the same list bytes).
+- **Records between frames** [V]: a record read while the game was between frames shows gp-0x6B54 two on, the next
+  none (`steps` in the fixture), with fields of either frame; such a record is compared at its record or its count.
+- **The opponent's +0x2C6** [C, V Xiaoyu 112 T rows: P2's +0x182 13, +0x2BE 7, +0x2C0 44 at 271 frame 1]: effect 0x4A
+  sets it (Xiaoyu's Rain Dance 525 / 526: 9 at time 1), the update counts it down (0x1B0860, after the turn). Turn modes
+  2, 3, 5, 6 (0x1AFC9C) of an attack (+0x17D) before its motion's frame 9 (+0x9A) against it: +0x2BE = first active -
+  frame (at least 1), +0x2C0 = (+0x7C [- 0x8000 for 5, 6] - +0x7E) / +0x2BE within 14 degrees (0x9F4), mode 13 (no
+  handler: 0x1AF8D0 steps +0x2BE frames); mode 4 (0x1B0028) does not turn then. A jab against her stance tracks her:
+  her 112 high:8 whiffs as on the PS2 (was hit).
+- **No parry while attacking** [C over all 47 lists, 2658 entries]: no parry / reversal entry's window meets its move's
+  active frames, so the order of the two parry walks after the hit tests cannot change a trade.
+- **The walls' heading** (0x1B83BC) [C, V King 133]: my damage +0x152 = 0, or a throw's pair (+0x14C), or +0x170 = 10
+  -> +0x2B4, else the body turn +0x20. Effect 0x5B (0x1C23C8): +0x2B4 = the body turn (+0x20 in whole units) + p;
+  King's 1070 (0x8000 from frame 1): its 1070 frame 3 contacts point 4 (bits 4, as PCSX2's +0x284) and 1071 deals
+  31 (was 27). King's rows 302 of 302 hits' damage.
+- Open: Xiaoyu 112 mid:4 (526's side 21 units off the quadrant's edge: the push-out a frame early by a 5 mm arm sphere;
+  PCSX2 itself gave 848, 848, 847 in three runs); Lei 50 against a jab (his airborne 1 drifts 2 mm a frame from the
+  hit); Marduk's low parry at delay 18 (the pad met a doubled frame). List 19 60: PCSX2's screen side flips to the right
+  at 907 frame 112 as the throw's camera turns (yaw 64980 -> 88644 -> 23107, `t4core/t25s/l19_60.json`), ours keeps the
+  fight camera: the throws' event camera is not ported.
