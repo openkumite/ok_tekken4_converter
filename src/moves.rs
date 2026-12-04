@@ -558,6 +558,9 @@ struct Fighter<'a> {
     switched: bool,
     /// The camera's mode +0x168 (effect 0xBD; a switch clears it, 0x1A2A48): its weights 0x31A1F0.
     view: u16,
+    /// The move whose motion mine plays (effect 0x6E, 0x1C2534: move p's record takes a copy of my move's but its motion
+    /// and becomes my move, +0xBC / +0xC0), to the next switch.
+    motion: Option<u32>,
     /// A throw's count +0x14C (class 0x1800 entries up from 1, 0x1C00 down from -1, others 0: 0x1A41D4), the opponent's
     /// root, anchor +0x14 and facing at my move step, and the drift a thrower's switch leaves (+0x2BC frames of +0x30C /
     /// +0x310 on the root and the hips: 0x1A1320, 0x1AF820).
@@ -737,6 +740,7 @@ impl<'a> Fighter<'a> {
             down: false,
             pair: 0,
             view: 0,
+            motion: None,
             opp_place: ([0.0; 2], [0.0; 2], 0, 0, 0, [0; 2]),
             drift: (0, [0.0; 2]),
         };
@@ -779,10 +783,15 @@ impl<'a> Fighter<'a> {
         self.bones.get(g).copied().unwrap_or(self.hips)
     }
 
+    /// The move whose motion I play: effect 0x6E's, else my move (the record +0xC0 points at).
+    fn motion_move(&self) -> u32 {
+        self.motion.unwrap_or(self.mv)
+    }
+
     /// The pose (0x1833D0): the motion at +0xA8 - 1 with the blend (0x253F30) on the pelvis and the bones' turns
     /// (0x183170), the hips +0xE00 and +0x14 (the root plus track 0).
     fn pose(&mut self) {
-        let (fr, turns) = self.sample_at(self.mv, self.frame_f() - 1.0);
+        let (fr, turns) = self.sample_at(self.motion_move(), self.frame_f() - 1.0);
         let s = self.shape.scale / 100.0;
         let t1 = [fr[3], fr[4], fr[5]].map(|v| v * s);
         self.local = [fr[0] + fr[3], fr[2] + fr[5]];
@@ -790,7 +799,8 @@ impl<'a> Fighter<'a> {
         // (+0xA8 less +0xCC / 4096 less 1, at least 0: played backward, the frame after), its tracks 0 + 1 and the blend's
         // pelvis offset as far as it is shown, by the facing
         if std::mem::take(&mut self.reroot) {
-            let (was, _) = self.sample_at(self.mv, (self.frame_f() - self.speed as f32 / 4096.0 - 1.0).max(0.0));
+            let (was, _) =
+                self.sample_at(self.motion_move(), (self.frame_f() - self.speed as f32 / 4096.0 - 1.0).max(0.0));
             let b = &self.blend;
             let w = if b.mode != 0 && b.of > 0 { b.w as f32 / b.of as f32 } else { 0.0 };
             let t = [(was[0] + was[3]) * s + b.pelvis[0] * w, (was[2] + was[5]) * s + b.pelvis[2] * w];
@@ -800,7 +810,7 @@ impl<'a> Fighter<'a> {
         // (0x1834E8) +0x20: +0x7E and track 2's yaw (0x1844D8)
         self.turn20 = wrap_pi(
             f32::from(self.yaw as i16) * std::f32::consts::TAU / 65536.0
-                + self.track2_yaw(self.mv, self.frame.saturating_sub(1)),
+                + self.track2_yaw(self.motion_move(), self.frame.saturating_sub(1)),
         );
         self.blend_step();
         self.blend.dropped = 0.0;
@@ -1167,8 +1177,9 @@ impl<'a> Fighter<'a> {
     /// at once), 2 / 3 from this move at the pending frame (the motion's end) to the next move's start (weight from 0).
     fn blend_from(&mut self, mode: u8, n: i32) {
         let s = self.shape.scale / 100.0;
+        let (mv, motion) = (self.mv, self.motion_move());
         let at = |m: u32, k: i32| {
-            let fr = self.sample(m, k.max(0) as u32);
+            let fr = self.sample(if m == mv { motion } else { m }, k.max(0) as u32);
             let keep = self.l.mv(m, 10).unwrap_or(0) & 0x8000_0000 != 0;
             (crate::export_motion::locals(self.shape.skel, &fr, keep), [fr[3], fr[4], fr[5]].map(|v| f32::from(v) * s))
         };
@@ -1683,7 +1694,8 @@ impl<'a> Fighter<'a> {
 
     /// Enter move `to` at `frame` by an entry of option word `opt` (0x1A2740): the root by [`crate::fight::switch_root`].
     fn enter(&mut self, to: u32, opt: u32, frame: u32) {
-        let old = self.mv;
+        let (old, old_motion) = (self.mv, self.motion_move());
+        self.motion = None;
         // (0x1A4288) a switch clears the pending entry +0x334, the motion's end's too: one waiting for a later frame of
         // the old move does not fire in the new one
         self.pend = None;
@@ -1739,7 +1751,8 @@ impl<'a> Fighter<'a> {
         if !matches!(opt & 0x3C0, 0x240 | 0x2C0) && !back && self.l.mv(to, 10).unwrap_or(0) & 0x200 == 0 {
             // (wrapped into 0..2 pi, 65535 a turn)
             let tau = std::f32::consts::TAU;
-            let d = (self.track2_yaw(old, self.frame) - self.track2_yaw(to, frame.saturating_sub(1))).rem_euclid(tau);
+            let d = (self.track2_yaw(old_motion, self.frame) - self.track2_yaw(to, frame.saturating_sub(1)))
+                .rem_euclid(tau);
             self.yaw = self.yaw.wrapping_add((d * 65535.0 / tau) as i32 as u16);
         }
         // the facing by the option's bits 6-9 (0x1A3308), before the root
@@ -2735,6 +2748,7 @@ impl<'a> Fighter<'a> {
             // the motion to blend into (0x1C25C0..0x1C25E8)
             0x6F => self.other.1 = p,
             0x70 => self.other.0 = Some((self.l.dest(u32::from(p)), self.frame)),
+            0x6E => self.motion = Some(self.l.dest(u32::from(p))),
             0x71 => self.other.2 = p,
             // the motion speed +0xCC (0x1C25EC)
             0x6A => self.speed = i32::from(p as i16),
@@ -4531,6 +4545,65 @@ mod ik_tests {
         // what is left: Super Carnival's hits, the dummy's 422 in 13; the stance's +0x7C is the trace's (a record now and
         // then read before the walk's 0x1A5660)
         anyhow::ensure!(same >= 3930 && modes >= 3930, "{same} / {modes}: {r:?}");
+        Ok(())
+    }
+
+    /// `T4_DISC=..`: Christie against Christie on the Underground's practice copy (PCSX2 state 24, `tests/t4_wall_christie.json`
+    /// from t4eng14's christie_ug: its pad script, both sides' move and frame per frame): the dummy kicked into the wall
+    /// at frame 355 plays 687's wall reaction, whose effect 0x6E makes it move 1036 (0x1C2534).
+    #[test]
+    fn christies_wall_reaction_as_pcsx2() -> anyhow::Result<()> {
+        let (Some(path), Some(ps2)) = (std::env::var_os("T4_DISC"), crate::trace("t4_wall_christie.json")) else {
+            return Ok(());
+        };
+        let ps2: serde_json::Value = serde_json::from_str(&ps2)?;
+        let Some((_, _, common, _, _)) = steve_on_the_jungle()? else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let rel = a.release;
+        let l = List(decompress(&a.read_keyed(rel.entry(320 + 6 * 32))?));
+        let (own, model) = (motion_bank(&mut a, rel.entry(321 + 6 * 32))?, practice_models(&mut a, 32)?);
+        let (floor, walls) = practice_arena(&mut a, 8)?;
+        let motion = |m: u32| {
+            let id = l.mv(m, 0)?;
+            let bank: &[u8] = if id & 0x8000 != 0 { &common } else { &own };
+            bank.get(*crate::motion::parse_bank(bank)?.offsets.get((id & 0x3FFF) as usize)?..)
+        };
+        let shape = model.each_ref().map(|m| Shape { skel: &m.bones, scale: m.scale, motion: &motion });
+        let n = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN) as f32;
+        let s = &ps2["start"];
+        let (at, dist) = ([n(&s[0][0]), n(&s[0][1])], (n(&s[0][0]) - n(&s[1][0])).hypot(n(&s[0][1]) - n(&s[1][1])));
+        let mut fight = Fight::on(
+            &l,
+            8,
+            shape.each_ref(),
+            (52, dist as i32),
+            Some((&floor, at, s[0][2].as_u64().unwrap_or(0) as u16, [0; 2])),
+        );
+        fight.p.iter_mut().for_each(|f| f.walls = &walls);
+        let pads: Vec<u16> =
+            ps2["pad"].as_array().into_iter().flatten().map(|p| p.as_u64().unwrap_or(0) as u16).collect();
+        let (mut off, mut prev, mut wall) = (Vec::new(), 0, 0);
+        let rows = ps2["rows"].as_array().map_or(&[][..], |v| v);
+        for (k, row) in rows.iter().enumerate().skip(1) {
+            // (the trace writes a frame's pad once the PS2 read that frame's: it is read a frame later)
+            let pad = pads.get(k - 1).copied().unwrap_or(0);
+            fight.frame(pad, prev);
+            prev = pad;
+            // (PCSX2 ran two game frames into a record and repeated the next: the frames there are not compared)
+            let frame = |r: Option<&serde_json::Value>| r.and_then(|r| r[1].as_u64());
+            let (was, now, next) = (frame(rows.get(k - 1)), frame(Some(row)), frame(rows.get(k + 1)));
+            let doubled = now == next || now == was.map(|f| f + 2);
+            for (i, f) in fight.p.iter().enumerate() {
+                let mv = row[4 * i].as_u64() != Some(u64::from(f.motion_move()));
+                if mv || !doubled && row[4 * i + 1].as_u64() != Some(u64::from(f.frame)) {
+                    off.push((k, i, f.motion_move(), row[4 * i].clone()));
+                }
+            }
+            wall += usize::from(fight.p[1].motion_move() == 1036);
+        }
+        println!("christie's wall: {} frames off, 1036 on {wall}; first {:?}", off.len(), off.first());
+        anyhow::ensure!(off.is_empty() && wall > 0, "{off:?}");
         Ok(())
     }
 
