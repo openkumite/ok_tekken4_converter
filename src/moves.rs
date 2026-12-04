@@ -378,6 +378,10 @@ struct Fighter<'a> {
     /// Frames I cannot guard (+0x2C8: effect 0x49; 0x1B0D10 counts it down with +0x156's guard bits cleared, both
     /// fighters' unguarded hits end it); a hit then takes the reaction's strong side (+0x2C -> +0x25A).
     nog: u16,
+    /// Frames an attacker's turn follows me (+0x2C6: effect 0x4A, counted down by the update 0x1B0860; Xiaoyu's Rain
+    /// Dance 525 / 526 give 9), and the opponent's as my update reads it.
+    evade: u16,
+    opp_evade: u16,
     /// I was hit on the strong side this frame (+0x25A), and the opponent was, out of its counter window (requirement
     /// 0x59) as my walk sees it.
     strong: bool,
@@ -631,6 +635,8 @@ impl<'a> Fighter<'a> {
             gives: None,
             gives_var: Vec::new(),
             nog: 0,
+            evade: 0,
+            opp_evade: 0,
             strong: false,
             opp_strong: false,
             screen: false,
@@ -1461,6 +1467,7 @@ impl<'a> Fighter<'a> {
             }
         }
         self.turn_body(to, off);
+        self.evade = self.evade.saturating_sub(1);
         self.counter = counter;
         // (0x1B0D5C) repeated side reactions end with my counter window or their frames
         self.sides.1 = if counter { 0 } else { (self.sides.1 - 1).max(0) };
@@ -1476,7 +1483,7 @@ impl<'a> Fighter<'a> {
     /// first active one at most some degrees a frame and a total, then 7: every 5 frames of the active ones a turn to
     /// where it was seen over the next ones (0x1B014C); 9 (the stance's class 0xF) a share of the way to where it was seen;
     /// 10-25 below; 12 / 13 (reactions) only the pivot.
-    /// shortcut: the opponent's +0x2C6 cases, the CPU's mode 9 and the pivot on bone +0x160 (0x1B06E4: effect 0x55, in
+    /// shortcut: the CPU's mode 9 and the pivot on bone +0x160 (0x1B06E4: effect 0x55, in
     /// none of the four fighters' lists) are left out; upgrade with the CPU and the other fighters.
     fn turn_body(&mut self, to: u16, off: i16) {
         let a = self.l.mv(self.mv, 12).unwrap_or(0);
@@ -1548,6 +1555,16 @@ impl<'a> Fighter<'a> {
                     self.turn = 7;
                 }
             }
+            // (0x1AFCA0) an attack (+0x17D) before its motion's frame 9 against an opponent with +0x2C6: the body turns
+            // to it over the frames to the first active one, 14 degrees a frame at most (+0x2BE / +0x2C0), mode 13
+            2 | 3 | 5 | 6 if self.opp_evade != 0 && !self.volumes().is_empty() && k < 9 => {
+                let target = if matches!(self.turn, 5 | 6) { to.wrapping_add(0x8000) } else { to };
+                self.turn_left = (first - f).max(1) as i16;
+                self.turn_step = (target.wrapping_sub(yaw) as i16 / self.turn_left).clamp(-0x9F4, 0x9F4);
+                self.turn = 13;
+            }
+            // (0x1B0034) mode 4 does not turn then
+            4 if self.opp_evade != 0 && !self.volumes().is_empty() => {}
             2..=6 if self.turn != 4 || self.turn_left == 0 => {
                 let target = if matches!(self.turn, 5 | 6) { to.wrapping_add(0x8000) } else { to };
                 let (mut s, max) = if self.turn == 4 {
@@ -2692,6 +2709,13 @@ impl<'a> Fighter<'a> {
             // the opponent's pushback: my last record (0x1C26E8, as it is now: a 0x73 after it changes mine only)
             0x7A => self.gives_var.extend(self.push_rec.and_then(|r| u16::try_from(r).ok()).map(|r| (c, r))),
             0x49 => self.nog = p,
+            0x4A => self.evade = p,
+            // (0x1C23C8) the walls' heading +0x2B4 = my body turn +0x20 (as 0x1A568C reads it) + p: King's 1070 (0x8000)
+            // takes 1071 at the wall it is swung into
+            0x5B => {
+                let t = if self.turn20 < 0.0 { self.turn20 + std::f32::consts::TAU } else { self.turn20 };
+                self.pushed_to = ((t * 10430.378) as i32 as u16).wrapping_add(p);
+            }
             0x54 => self.level = p,
             0x38 => v[6] = v[6].wrapping_add(p),
             0x39 => v[6] = v[6].wrapping_sub(p),
@@ -3061,10 +3085,10 @@ impl<'a> Fight<'a> {
         // pose (0x197FF0)
         let opp = self.p.each_ref().map(|f| (f.hips, f.ik.ground[0]));
         for i in 0..2 {
-            let head = self.p.get(1 - i).map_or([0.0; 3], |o| o.bone(3));
+            let (head, evade) = self.p.get(1 - i).map_or(([0.0; 3], 0), |o| (o.bone(3), o.evade));
             let moved = self.p.first().map(|a| a.before).filter(|_| i == 1);
             let Some(f) = self.p.get_mut(i) else { continue };
-            f.opp_head = head;
+            (f.opp_head, f.opp_evade) = (head, evade);
             let (hips, drop) = opp.get(1 - i).copied().unwrap_or_default();
             let hips = moved.unwrap_or(hips);
             f.opp_drop = drop;
@@ -3164,8 +3188,8 @@ impl<'a> Fight<'a> {
             // (0x1A63B8 -> 0x1A1AE0, after the hit tests, before the reactions and the damage) the defender's parry or
             // reversal: the first entry of its move with a code 0xEB-0x7FFF at its frame (0x1A0888) waits as its entry
             // and cancels the hit (+0x254 .. and my +0x258, 0x1A4DD8)
-            // shortcut: each hit's defender walks at its hit, not both after all hit tests (P1 first on odd frames);
-            // upgrade with trades
+            // (each hit's defender walks at its hit, not both after all hit tests: the same, as no move parries while it
+            // attacks, `no_parry_while_attacking`)
             o.att = Some(Att {
                 level: s.level,
                 no_parry: s.no_parry,
@@ -4151,7 +4175,12 @@ mod body_tests {
 /// 1, Christie 33, Jin 36; P2 64, 0, 32, 37): a fighter's two costumes differ in the heel / toe helpers 23-26.
 #[cfg(test)]
 fn practice_models(a: &mut crate::archive::Archive, slot: u16) -> anyhow::Result<[crate::chr::Model; 2]> {
-    let [p1, p2] = if slot == 36 { [36, 37] } else { [slot + 1, slot] };
+    // (Miharu 31 and Eddy 34 have one costume: P1 takes the slot itself, re/mksel.py)
+    let [p1, p2] = match slot {
+        36 => [36, 37],
+        31 | 34 => [slot, slot],
+        _ => [slot + 1, slot],
+    };
     Ok([model(a, a.release.entry(322 + 6 * p1))?, model(a, a.release.entry(322 + 6 * p2))?])
 }
 
@@ -4970,10 +4999,46 @@ mod break_tests {
         Ok(())
     }
 
+    /// `T4_DISC=..`: no move of any list has a parry or reversal entry (a requirement code 0xEB-0x106) whose window
+    /// meets the move's active frames (+0x30 / +0x31): a fighter parrying is never hitting, so the order of the two
+    /// parry walks after the hit tests (0x1A63B8, P1 first on odd frames) cannot change a trade.
+    #[test]
+    fn no_parry_while_attacking() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let rel = a.release;
+        let (mut lists, mut entries) = (0, 0);
+        for slot in 0..80 {
+            let Ok(l) = a.read_keyed(rel.entry(320 + 6 * slot)).map(|b| List(decompress(&b))) else { continue };
+            lists += 1;
+            for m in (0..).take_while(|&m| l.rec(8, m as usize, 52).is_some()) {
+                let act = l.mv(m, 12).unwrap_or(0);
+                let (first, last) = (act & 0xFF, act >> 8 & 0xFF);
+                for [_, rq, _, _, win] in l.cancels(m) {
+                    if rq == 0 || !l.reqs(rq as usize).iter().any(|r| (0xEB..=0x106).contains(&r.0)) {
+                        continue;
+                    }
+                    entries += 1;
+                    let (lo, hi) = (win & 0xFF, win >> 8 & 0xFF);
+                    anyhow::ensure!(
+                        first == 0 || hi < first || last < lo,
+                        "slot {slot} move {m}: {lo}-{hi} in {first}-{last}"
+                    );
+                }
+            }
+        }
+        println!("no parry while attacking: {entries} parry entries in {lists} lists");
+        anyhow::ensure!(lists >= 19 && entries > 1000, "{lists} lists, {entries} entries");
+        Ok(())
+    }
+
     /// `T4_DISC=..`: parries and reversals as PCSX2 played them (`tests/t4_parries.json` from `t4core/t31/*.json`,
     /// `re/trace31.py` in session 31: P1 plays a parry row's demonstration, P2 made to read port 2's pad presses a high
-    /// (1), mid (d/f+1) or low (d+4) attack DELAY frames on; row j: both jab at once): both fighters' moves per frame and
-    /// the damage P2 takes (the practice HUD: a reversal's +0x288 = the attacker's damage / 2 + 25).
+    /// (1), mid (d/f+1) or low (d+4) attack DELAY frames on; row j: both jab at once; session 32, `t4core/t32`,
+    /// `re/trace32.py`: Lei, King, Heihachi, Marduk's parries, every fighter's low parry (row p: d/f at frame 20) against
+    /// d+4 and the low of its 0xF1 lists, Xiaoyu again as S / T rows): both fighters' moves per frame and the damage P2
+    /// takes (the practice HUD: a reversal's +0x288 = the attacker's damage / 2 + 25).
     #[test]
     fn parries_as_pcsx2() -> anyhow::Result<()> {
         let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
@@ -5025,6 +5090,17 @@ mod break_tests {
                     ours.push([fight.p[0].mv, fight.p[1].mv]);
                     theirs.push([0, 1].map(|i| rec[i].as_u64().unwrap_or(0) as u32));
                 }
+                // (a record read while the game was between frames counts 2 frames or none (gp-0x6B54, `steps`) and
+                // holds fields of either: it may match ours at its record or at its count)
+                let (steps, mut at) = (u(&row["steps"]), 0);
+                let ours: Vec<[u32; 2]> = (0..theirs.len())
+                    .map(|k| {
+                        at += steps.get(k).copied().unwrap_or(1) as usize;
+                        let by_count = ours.get(at.saturating_sub(1)).copied().unwrap_or_default();
+                        let mine = ours.get(k).copied().unwrap_or_default();
+                        if theirs.get(k) == Some(&by_count) { by_count } else { mine }
+                    })
+                    .collect();
                 // (the HUD steps only by a damage: a parried hit's 0 shows nothing)
                 let dmg: Vec<u32> = fight.hits.iter().map(|h| h.1).filter(|&d| d > 0).collect();
                 let want = u(&row["hits"]);
@@ -5048,9 +5124,10 @@ mod break_tests {
             }
         }
         println!("parries: {same} of {all} traces as PCSX2 played them ({parried} parried or reversed there)");
-        // (what differs: Xiaoyu's parries 110 / 112 at a window's edge, the hit a frame from the parry's 765 -> 766 or
-        // 525 -> 526)
-        anyhow::ensure!(same >= 174, "{same} of {all}");
+        // (what differs: Xiaoyu's 112 against d/f+1 at 4 frames, her 526's side on a quadrant's edge (21 units: the
+        // push-out a frame early by a 5 mm sphere, PCSX2 itself 848 or 847 run to run); Lei's 50 against a jab, his
+        // airborne 1 drifting 2 mm a frame; Marduk's low parry where a record's pad meets a frame the game ran twice)
+        anyhow::ensure!(same >= 550, "{same} of {all}");
         Ok(())
     }
 }
