@@ -654,3 +654,18 @@ per-vertex weight table (VU 670+k) is not applied.
     src/select.rs    character select screen media (IPU background atlas, sound effects, confirm voices)
     src/gallery.rs   embeds gallery/ and serves it (with HTTP Range for video seeking)
     gallery/         index.html, style.css, app.js, viewer3d.js, ps2draw.js (shared PS2 screen renderer), menu.js, select.js (three.js r170)
+
+### Character voice table correction (format 13)
+
+The EE voice table at `0x31cc00` uses 0x28-byte rows: the first 0x14 bytes
+reference sample lists; the next 0x14 describe random voice commands. Reading
+both halves as separate fighters produced missing or incorrect character lines.
+Format 13 corrects this for both supported disc releases.
+
+To refresh only the line tables and voice clips of an existing local pack:
+
+```sh
+cargo run --release --example refresh_voices -- /path/to/disc.iso /path/to/pack/assets
+```
+
+This preserves the other pack assets. A full conversion also applies the fix.

@@ -3,7 +3,7 @@
 //!   n = slot table 0x30e100[s] + 0x0c; its records are in the zsiopdrv image table 0x9810 ((ptr, bank) pairs;
 //!   16-byte records: u32 sector, u32 size) and point into DATA.BIN entry 325 + 6s; mono, 22043 Hz.
 //! - 0xba p (self) / 0xbb p (opponent): nibble p >> 12 = 2..4 picks line p & 0xfff from the character's list
-//!   0x31cc00[n] (counts at +2/+4/+6, pointers at +8/+0xc/+0x10); the line is an SE id of the EE voice bank,
+//!   0x31cc00[n], stride 0x28 (counts at +2/+4/+6, pointers at +8/+0xc/+0x10); the line is an SE id of the EE voice bank,
 //!   descriptor 31 + n of the SE table 0x31b190 = entry 324 + 6s. Nibble 5 plays nothing; other nibbles play
 //!   global SE p & 0xfff (descriptor 0 = entry 3), except 0x18 / 0x281 / 0x282 (floor-material steps; skipped).
 use crate::adpcm;
@@ -16,6 +16,15 @@ fn at(elf: &[u8], va: usize, n: usize) -> Option<&[u8]> { elf.get(va.checked_sub
 fn u32_(b: &[u8], o: usize) -> u32 { u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) }
 fn u16_(b: &[u8], o: usize) -> u16 { u16::from_le_bytes([b[o], b[o + 1]]) }
 
+/// Native random command lists (0x226904 / 0x226a04), following the sample lists.
+#[derive(Default, Clone, serde::Serialize)]
+pub struct VoiceChoices {
+    pub cooldown: u16,
+    pub attack: Vec<u16>,
+    pub hurt_light: Vec<u16>,
+    pub hurt_heavy: Vec<u16>,
+}
+
 #[derive(Default, Clone)]
 pub struct Info {
     /// SE descriptors: (first id, records (offset, pitch, volume))
@@ -24,6 +33,7 @@ pub struct Info {
     lines: Vec<[Vec<u16>; 3]>,
     /// per slot: voice index n
     slot_voice: Vec<i32>,
+    choices: Vec<VoiceChoices>,
     /// IOP bank -> records (byte offset, size)
     iop: std::collections::BTreeMap<u32, Vec<(u32, u32)>>,
 }
@@ -41,6 +51,7 @@ impl Info {
     /// Slot `s`'s voice index n (its EE lines' descriptor 31 + n, its IOP bank n + 2), and n's line lists.
     pub fn voice(&self, s: usize) -> Option<usize> { usize::try_from(*self.slot_voice.get(s)?).ok() }
     pub fn lines(&self, n: usize) -> Option<&[Vec<u16>; 3]> { self.lines.get(n) }
+    pub fn choices(&self, n: usize) -> Option<&VoiceChoices> { self.choices.get(n) }
     pub fn global_se(&self, id: u16) -> Option<(u32, u32, f32)> {
         let (first, recs) = self.desc.first()?;
         let &(off, pitch, vol) = recs.get(id.checked_sub(*first)? as usize)?;
@@ -59,13 +70,14 @@ pub fn info(elf: &[u8], rel: crate::index::Release) -> Info {
         out.desc.push(rec.unwrap_or_default());
     }
     for n in 0..32 {
-        let Some(r) = at(elf, rel.va(0x31cc00) + 0x14 * n, 0x14) else { break };
+        let Some(r) = at(elf, rel.va(0x31cc00) + 0x28 * n, 0x28) else { break };
         let list = |c: usize, p: usize| -> Vec<u16> {
             let (cnt, ptr) = (u16_(r, c) as usize, u32_(r, p) as usize);
             if cnt > 256 { return vec![]; }
             (0..cnt).filter_map(|i| at(elf, ptr + 2 * i, 2).map(|b| u16_(b, 0))).collect()
         };
         out.lines.push([list(2, 8), list(4, 0xc), list(6, 0x10)]);
+        out.choices.push(VoiceChoices { cooldown: u16_(r, 0x14), attack: list(0x16, 0x1c), hurt_light: list(0x18, 0x20), hurt_heavy: list(0x1a, 0x24) });
     }
     out.slot_voice = (0..112).map_while(|s| at(elf, rel.va(0x30e100) + 28 * s + 0x0c, 4).map(|b| u32_(b, 0) as i32)).collect();
     if let Some(img) = crate::bgm::driver_image(elf, rel) {
@@ -174,4 +186,28 @@ pub fn resolve(info: &Info, slot: usize, rounds: &mut Value, b: &Banks, out: &st
         }
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_rows_skip_the_following_random_voice_record() {
+        let mut elf = vec![0u8; 0x220000];
+        let offset = |va| va - VA + OFF;
+        let table = 0x31cc00;
+        let records = [(table, 0x330000, 0x11fu16), (table + 0x14, 0x330010, 0x2000), (table + 0x28, 0x330020, 0x12d)];
+        for (row, ptr, id) in records {
+            let o = offset(row);
+            elf[o + 2..o + 4].copy_from_slice(&1u16.to_le_bytes());
+            elf[o + 8..o + 12].copy_from_slice(&(ptr as u32).to_le_bytes());
+            let p = offset(ptr);
+            elf[p..p + 2].copy_from_slice(&id.to_le_bytes());
+        }
+        let data = info(&elf, crate::index::Release::NtscU);
+        assert_eq!(data.lines(0).unwrap()[0], vec![0x11f]);
+        assert_eq!(data.lines(1).unwrap()[0], vec![0x12d]);
+        assert_eq!(data.choices(0).unwrap().attack, vec![0x2000]);
+    }
 }

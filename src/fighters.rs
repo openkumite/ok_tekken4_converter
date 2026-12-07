@@ -67,6 +67,7 @@ pub fn export(
         let (file, data, channels) = fighter(a, s, &common).with_context(|| format!("{name} (slot {s})"))?;
         out(&format!("t4/fighters/{c:02}.channels"), &channels)?;
         let mut data = data;
+        let faces = crate::face::export(a, s)?;
         let keyed = a.read_keyed(rel.entry(LIST_FILE + 6 * s))?;
         // (a slot without a voice bank stays silent)
         let mut bank = |k: u16| a.read(rel.entry(LIST_FILE + k + 6 * s)).unwrap_or_default();
@@ -76,10 +77,12 @@ pub fn export(
         let (moves, lines) = sounds(&keyed, &info, usize::from(s), banks, &mut written, out)?;
         let rounds = crate::movelist::rounds(&keyed, 0, ids.get(usize::from(s)).copied().unwrap_or(0));
         if let Some(d) = data.as_object_mut() {
+            d.insert("faces".into(), faces);
             d.insert("name".into(), json!(name));
             d.insert("roster".into(), json!(roster));
             d.insert("sounds".into(), moves);
             d.insert("lines".into(), lines);
+            d.insert("random_lines".into(), json!(info.voice(usize::from(s)).and_then(|n| info.choices(n))));
             d.insert("rounds".into(), rounds.unwrap_or_default());
             d.insert("cameras".into(), cameras(a, rel.entry(LIST_FILE + 1 + 6 * s)).unwrap_or_default());
             d.insert("hands".into(), hands(a, rel.entry(LIST_FILE + 1 + 6 * s)).unwrap_or_default());
