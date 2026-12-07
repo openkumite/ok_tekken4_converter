@@ -121,3 +121,6 @@ pub(crate) fn f32le(b: &[u8], o: usize) -> Option<f32> {
 pub(crate) fn trace(name: &str) -> Option<String> {
     std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)).ok()
 }
+
+/// Facial expression and speech animation banks.
+pub mod face;
