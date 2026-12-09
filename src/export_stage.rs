@@ -153,7 +153,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut mats = Materials::from_groups(container, &groups);
 
     #[derive(Default)]
-    struct G { pos: Vec<f32>, nrm: Vec<f32>, uv: Vec<f32>, col: Vec<f32>, idx: Vec<u32> }
+    struct G { pos: Vec<f32>, nrm: Vec<f32>, uv: Vec<f32>, col: Vec<f32>, idx: Vec<u32>, first: Option<usize> }
     // Backdrop layers (sky domes, far scenery) are drawn by the game relative to the
     // camera; verified with PCSX2 captures (they only fit the frame after a shift
     // that tracks the camera). Batches reaching beyond 150 m go to a separate
@@ -189,7 +189,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     for b in batches.iter().filter(|b| b.blend && b.alpha & 0xCF == 0x48 && b.pos.len() == 4 && b.rig.is_none() && b.env == 0 && !b.scroll) {
         for p in &b.pos { *quad_corners.entry(corner(*p)).or_insert(0) += 1; }
     }
-    for b in batches {
+    for (bi, b) in batches.iter().enumerate() {
         // runtime quads (single flat quad on the map's last node, flag 0x202): not static, unless the shadow's
         // receiver (HON-MARU's floor-sized one: its +0x90 byte 1, the arena's only receiver)
         if b.runtime && !b.recv && b.pos.len() == 4 && b.pos.iter().all(|p| (p[1] - b.pos[0][1]).abs() < 50.0) { dropped += 1; continue; }
@@ -334,6 +334,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 n[1].abs() > 0.95 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
             };
             let g = groups.entry((b.underlay || fill, lod_id, material, far, rep.min(1))).or_default();
+            g.first.get_or_insert(bi);
             let base = (g.pos.len() / 3) as u32;
             // Coplanar opaque layers with different triangulation (marble inlays, floor
             // patterns): on the GS the later batch wins at equal depth. Lift each later
@@ -427,8 +428,14 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         let uv = bld.floats(&g.uv, "VEC2", false, Some(34962));
         let c = bld.floats(&g.col, "VEC4", false, Some(34962));
         let ix = bld.indices(&g.idx);
-        prims.entry((under, if far { u32::MAX } else { lod }, far)).or_default()
-            .push(json!({"attributes": {"POSITION": p, "NORMAL": n, "TEXCOORD_0": uv, "COLOR_0": c}, "indices": ix, "material": mat}));
+        let mut prim = json!({"attributes": {"POSITION": p, "NORMAL": n, "TEXCOORD_0": uv, "COLOR_0": c}, "indices": ix, "material": mat});
+        // (a mask and the passes reading the frame's alpha it wrote: the GS draws them in the batches' order, Beach's sea
+        // between its masks' two passes, PCSX2 GS dump t4fx16)
+        let ex = &bld.materials[mat]["extras"];
+        if let (true, Some(first)) = (ex["ps2_alpha_only"] == true || ex["ps2_dst_alpha"] == true, g.first) {
+            prim["extras"] = json!({"ps2_order": first});
+        }
+        prims.entry((under, if far { u32::MAX } else { lod }, far)).or_default().push(prim);
     }
     // Estimated lamp flares: one glow (the stage's round glow sprite) on top of each lamp-head
     // cluster, 0.3 m above its rim and about five times the lamp's size (the sprite's bright core is small), white.
