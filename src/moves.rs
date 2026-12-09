@@ -89,7 +89,9 @@ pub fn command_rows(
 /// (block 0: 80 bytes each), the pushbacks (block 3: frames, speed, values, first value) and their values (block 4),
 /// the moves' sound lists (block 9: u16 kind << 12 | id, each list from move +0x20 up to 0xFFFF; 0x226318), the
 /// timed commands (block 7: u16 frame, code, parameter; from move +0x24), the sides' bounds (header +0x98) and the
-/// move numbers of the parries' lists (header +0x13C from 0x1A0: u16, as far as requirements 0xF1 / 0xF8 read).
+/// move numbers of the parries' lists (header +0x13C from 0x1A0: u16, as far as requirements 0xF1 / 0xF8 and the
+/// names' pairs and groups read), and practice's move names' matcher (`names`, 0x1B26B0: the first group number +0xDA,
+/// each COMMAND LIST row's pair index +0x2E, pair count +0x30 and type +0x32, the pairs +0x164 and the groups +0x15C).
 /// None: not a move list.
 pub fn tables(unkeyed: &[u8]) -> Option<serde_json::Value> {
     let l = &List(decompress(unkeyed));
@@ -106,14 +108,45 @@ pub fn tables(unkeyed: &[u8]) -> Option<serde_json::Value> {
     l.u(0x154)?;
     // (0x1B5138) the move numbers requirements 0xF1 / 0xF8 (0xFF / 0x106) read from their p up to a 0: up to the last
     // list one names
-    let numbers: Vec<u16> = block(1, 4, &half)
+    let at = |k: usize| l.h(0x1A0 + l.u(0x13C)? as usize + 2 * k);
+    // (practice's move names, 0x1B26B0: each COMMAND LIST row's +0x2E / +0x30 pick pairs of the list at +0x164 (u16
+    // steps, u16 first number), whose numbers run newest first up to a 0: a move's +0x14, 0xFFFF any moves up to the
+    // next, from +0xDA on a group of +0x15C (u16 first number, u16 1 = not in it) whose numbers run up to a 0)
+    let base = l.h(0xDA)?;
+    // (each row's pair index, count and type +0x32)
+    let rows: Vec<[i16; 3]> = (0..l.u(0x158)?.min(2048) as usize)
+        .map_while(|i| {
+            let r = 0x1A0 + l.u(0x154)? as usize + 0x38 * i;
+            Some([l.h(r + 0x2E)? as i16, l.h(r + 0x30)? as i16, l.h(r + 0x32)? as i16])
+        })
+        .collect();
+    let pairs_n = rows.iter().filter(|r| r[0] >= 0).map(|r| r[0] as usize + r[1].max(0) as usize).max().unwrap_or(0);
+    let pair =
+        |k: usize| Some([l.h(0x1A0 + l.u(0x164)? as usize + 4 * k)?, l.h(0x1A0 + l.u(0x164)? as usize + 4 * k + 2)?]);
+    let pairs: Vec<[u16; 2]> = (0..pairs_n).map_while(pair).collect();
+    let run = |s: usize| (s..s + 256).map_while(at).take_while(|&n| n != 0).collect::<Vec<u16>>();
+    let groups_n = pairs
+        .iter()
+        .flat_map(|p| run(p[1] as usize))
+        .filter(|&n| n >= base && n != 0xFFFF)
+        .map(|n| (n - base) as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let group =
+        |g: usize| Some([l.h(0x1A0 + l.u(0x15C)? as usize + 4 * g)?, l.h(0x1A0 + l.u(0x15C)? as usize + 4 * g + 2)?]);
+    let groups: Vec<[u16; 2]> = (0..groups_n).map_while(group).collect();
+    // (the move numbers requirements 0xF1 / 0xF8 / 0xFF / 0x106 read from their p, the pairs' and the groups' up to a 0)
+    let firsts = block(1, 4, &half)
         .iter()
         .filter_map(|r| Some((r.get(0)?.as_u64()?, r.get(1)?.as_u64()? as usize)))
         .filter(|r| matches!(r.0, 0xF1 | 0xF8 | 0xFF | 0x106))
         .map(|r| r.1)
+        .chain(pairs.iter().chain(&groups).map(|p| p[1] as usize))
+        .collect::<Vec<_>>();
+    let numbers: Vec<u16> = firsts
+        .iter()
         .max()
-        .map(|last| {
-            let at = |k: usize| l.h(0x1A0 + l.u(0x13C)? as usize + 2 * k);
+        .map(|&last| {
             let end = (last..last + 256).find(|&k| at(k).is_none_or(|n| n == 0)).unwrap_or(last + 256);
             (0..end).map_while(at).collect()
         })
@@ -134,6 +167,7 @@ pub fn tables(unkeyed: &[u8]) -> Option<serde_json::Value> {
         "commands": block(7, 8, &|o| Some(serde_json::json!([l.h(o)?, l.h(o + 2)?, l.h(o + 4)?]))),
         "bounds": (0..4).map(|k| l.h(0x98 + 2 * k)).collect::<Option<Vec<u16>>>(),
         "numbers": numbers,
+        "names": {"base": base, "rows": rows, "pairs": pairs, "groups": groups},
     }))
 }
 
@@ -4077,6 +4111,36 @@ mod tests {
         assert!(command(0x0200_0000, i) && !command(0x0100_0000, i)); // 2 up; 1 not up
         assert!(command(0x2003_0000, encode(0x0090, 0x0080))); // 1+2: 2 new, 1 held
         assert!(!command(0x2003_0000, encode(0x0010, 0))); // 1+2 without 1
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image>`: practice's move names as Heihachi's list has them in PCSX2's RAM (t4fx15,
+    /// state 51): from 43009 a group; Left Right Combo (row 1) the pair (2, 1901): group 0 (the moves not in its list)
+    /// then 40245; Jumping Powerbomb (row 43) the pair (1, 2057): 40844.
+    #[test]
+    fn heihachis_names_read_as_pcsx2s() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let entry = a.release.entry(320 + 6 * 52);
+        let keyed = a.read_keyed(entry)?;
+        let t = tables(&keyed).ok_or_else(|| anyhow::anyhow!("no tables"))?;
+        let n = &t["names"];
+        assert_eq!(n["base"], 43009);
+        assert_eq!(
+            (n["rows"][1].clone(), n["rows"][43].clone()),
+            (serde_json::json!([0, 1, 0]), serde_json::json!([42, 1, 0]))
+        );
+        assert_eq!(
+            (n["pairs"][0].clone(), n["pairs"][42].clone()),
+            (serde_json::json!([2, 1901]), serde_json::json!([1, 2057]))
+        );
+        assert_eq!(n["groups"][0], serde_json::json!([1905, 1]));
+        let num = |k: usize| t["numbers"][k].as_u64();
+        assert_eq!(
+            [num(1901), num(1902), num(1903), num(2057), num(2058)],
+            [Some(43009), Some(40245), Some(0), Some(40844), Some(0)]
+        );
+        Ok(())
     }
 
     /// `T4_DISC=<Tekken 4 Europe image> cargo test --release moves -- --nocapture`: Steve's, Paul's, Christie's and
