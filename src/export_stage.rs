@@ -184,6 +184,12 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut sprites = 0usize;
     let mut backdrop = [0f32; 4];
     let any_fog = batches.iter().any(|b| b.fog);
+    // the corners of the single additive quads (the light glows below), by how many quads hold each
+    let corner = |p: [f32; 3]| p.map(|x| (x / 5.0).round() as i32);
+    let mut quad_corners: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
+    for b in batches.iter().filter(|b| b.blend && b.alpha & 0xCF == 0x48 && b.pos.len() == 4 && b.rig.is_none() && b.env == 0 && !b.scroll) {
+        for p in &b.pos { *quad_corners.entry(corner(*p)).or_insert(0) += 1; }
+    }
     for b in batches {
         // runtime quads (single flat quad on the map's last node, flag 0x202): not static, unless the shadow's
         // receiver (HON-MARU's floor-sized one: its +0x90 byte 1, the arena's only receiver)
@@ -256,7 +262,10 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             let square = bld.materials[mp.material]["name"].as_str().and_then(|n| n.rsplit('_').next())
                 .and_then(|wh| wh.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
                 .is_some_and(|(w, h)| w == h);
-            if square && ext > 1.0 && ext < 8000.0 {
+            // a quad sharing an edge with another is a piece of a flat glow mesh (LABORATORY's wall glows: quads of
+            // u 0-0.375 / 0.375-1 drawn flat in PCSX2), which as billboards showed their cut edges
+            let piece = b.pos.iter().filter(|p| quad_corners.get(&corner(**p)).is_some_and(|&n| n > 1)).count() == 2;
+            if square && ext > 1.0 && ext < 8000.0 && !piece {
                 let material = *overlay_mats.entry((mp.material, mode)).or_insert_with(|| bld.overlay_material(mp.material, mode));
                 billboards.push((c, b.pos.clone(), b.uv.iter().map(|uv| [uv[0] * su + ou, uv[1] * sv + ov]).collect::<Vec<_>>(), b.col.clone(), material, b.lod));
                 continue;
