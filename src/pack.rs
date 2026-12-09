@@ -21,8 +21,8 @@
 //! assets/t4/effects/effects.png, effects.json  the fight's particle effects: their pictures (file 58) and kinds (table
 //!                                0x322A80) (effects.rs)
 //! assets/t4/front/front.json    the front end (Europe's discs): MODE SELECT, the selects, the VS screen, the title, the 3D
-//!                                select's pictures, PRACTICE's pause menu ([`front`]); t4/front/video/NNN.avi its IPU
-//!                                movies (ipu.rs: the title's 235, the select's sky 246)
+//!                                select's pictures, PRACTICE's and the fight's pause menus, the records ([`front`]);
+//!                                t4/front/video/NNN.avi its IPU movies (ipu.rs: the title's 235, the select's sky 246)
 //! assets/t4/cpu.json            the CPU's data (cpu.rs, Europe's discs): the difficulty's parameters, the bodies' reach,
 //!                                the characters' own inputs
 //! assets/t4/camera.json         the event cameras' table by camera code and the scripted cameras' share tracks (cpu.rs,
@@ -694,7 +694,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
 /// in the same layout), the ARCADE / TIME ATTACK select (with their RESULTS) and the PRACTICE select (Europe's 21
 /// screens are files 1389-1409, each its title's picture first: STORY BATTLE 1391 ... MEMORY CARD 1408).
 /// shortcut: Europe's files only (the NTSC select layouts are not located); upgrade with SLUS-203.28's.
-const FRONT_SCREENS: [(&str, u16); 11] = [
+const FRONT_SCREENS: [(&str, u16); 13] = [
     ("frame", 59),
     ("mode_select", 1399),
     ("vs_select", 1393),
@@ -710,6 +710,10 @@ const FRONT_SCREENS: [(&str, u16); 11] = [
     ("practice_hud", 1389),
     // (THEATER, NTSC 1113: its 81 pictures, the title's an 8 x 8 first)
     ("theater", 1402),
+    // (the fight's pause: PAUSE, its rows CANCEL .. RETURN TO MODE SELECT, the CONTROLLER SETUP page 448 below)
+    ("pause", 1400),
+    // (the records: CHARACTER USAGE, GREATEST SURVIVORS, TIME ATTACK, TRAINING, TEKKEN FORCE pages, the big letters)
+    ("records", 1409),
 ];
 
 /// The front end (`t4/front/front.json`): each of [`FRONT_SCREENS`] as `t4/front/NAME.json` (menu.rs's nodes and the
@@ -765,6 +769,11 @@ fn front(
     doc.insert(
         "practice_messages".into(),
         guarded("the practice help texts", || crate::menu::messages(&a.read(11).unwrap_or_default()))?.into(),
+    );
+    // (the fight pause's help lines: file 10, CANCEL's first)
+    doc.insert(
+        "pause_messages".into(),
+        guarded("the pause help texts", || crate::menu::messages(&a.read(10).unwrap_or_default()))?.into(),
     );
     // (the COMMAND LIST page's help lines: file 12, its 0 the Demo line)
     doc.insert(
