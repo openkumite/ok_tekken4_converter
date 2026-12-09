@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 20, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 21, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -198,7 +198,9 @@ vertical sheets are seen from inside the shafts). LABORATORY's smoke layer fades
 vertex alpha, so the smoke stays high up.
 Effects a stage starts at once (LABORATORY's 12 steam vents, kind 49): the POS sections' records whose script starts
 an effect kind in its first key (`arena::emitters`), as `extras.ps2_emitters` (`kind`, place `p` in m, YXZ angles
-`r`); the engine runs them with the fight's particles (the gallery does not draw them). The smoke
+`r`); the engine runs them with the fight's particles (the gallery does not draw them). LABORATORY's floor mist (0x240AE8, drawn by VU1 code
+0x4D5): its two layers' records from the executable as `extras.ps2_mist` (`effects::mist`; the gallery does not
+draw it). The smoke
 sheets use the stage's own fades (invisible within 6 m of the camera, full beyond 8 m, and an angle fade).
 Overlay passes weight by the real texel alpha: when the base material is opaque or cut-out its shared texture has
 the alpha replaced, so additive / alpha / multiply passes get a copy with the real alpha (BEACH's palm shadows,
