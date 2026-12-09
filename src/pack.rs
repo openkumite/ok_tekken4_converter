@@ -42,7 +42,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 17;
+pub const FORMAT: i64 = 18;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
