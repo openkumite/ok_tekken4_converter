@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 16, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 17, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals), its people (`stages/stage_2NN_pK.glb`, `stage_2NN_motions_K.glb`, the
@@ -194,11 +194,9 @@ Billboards are limited to square glow textures, so light strips (64x16) stay fla
 (smoke and steam sheets) are drawn double-sided (approximation: no header flag distinguishes them; their
 vertical sheets are seen from inside the shafts). LABORATORY's smoke layer fades out below ~1.5 m by its own
 vertex alpha, so the smoke stays high up.
-Steam vents: LABORATORY's POS section 5 places 28 records (0x70 bytes: position at +0x30, euler angles at +0x40,
-id at +0x60); ids 1-16 sit on the pipe walls and corners, aimed into the room. The game spawns its steam there at
-runtime, so the export writes them to `extras.ps2_steam` (with the stage's smoke material) and the gallery emits
-ESTIMATED puffs with that smoke texture and a soft round mask (`STEAM_VENTS` in main.rs). Their motion is tuned to
-an arcade screenshot of the stage: cold vapour that leaves the vent, sinks and pools on the floor. The smoke
+Effects a stage starts at once (LABORATORY's 12 steam vents, kind 49): the POS sections' records whose script starts
+an effect kind in its first key (`arena::emitters`), as `extras.ps2_emitters` (`kind`, place `p` in m, YXZ angles
+`r`); the engine runs them with the fight's particles (the gallery does not draw them). The smoke
 sheets use the stage's own fades (invisible within 6 m of the camera, full beyond 8 m, and an angle fade).
 Overlay passes weight by the real texel alpha: when the base material is opaque or cut-out its shared texture has
 the alpha replaced, so additive / alpha / multiply passes get a copy with the real alpha (BEACH's palm shadows,
@@ -414,7 +412,7 @@ motion-bank and voice entries (all from the slot table, written to the manifest 
 `bank_entry`), plus notes: Force-slot copies (they play the moves of the fighter they copy), placeholders, small
 move sets, and move sets shared with other fighters. The stage viewer shows a card listing what on that stage is
 estimated rather than read from the game data (`extras.ps2_estimates`: fog, scroll speed, texture animation rate,
-helicopter flight, lamp flares, steam).
+helicopter flight, lamp flares).
 Character textures: each model samples only its own texture section (model in section k uses section k - 3);
 entries with two costumes hold two texture banks for the same VRAM area, and mixing them gave Xiaoyu 503 a white
 face and Bryan 617 a torn one.

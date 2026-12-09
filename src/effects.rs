@@ -6,8 +6,9 @@
 //! pictures as GS uploads (an indexed image, then its palette): m - 1 frames (0x23AC60 -> 0x234660).
 //! Kinds: table 0x322A80 (67 rows of 0x40 bytes, 0x23FF00), read by the spawn 0x23C3F0 and the particles' functions
 //! (table 0x322488 by `type`: 0 / 1 0x237C28 / 0x237E58 an attacker's curves, 2 0x238088 sparks, 3 0x2383C0 embers,
-//! 4 0x2386C8 the general one). The attackers' own effects (rows 0x322540, each fighter's pictures and curves):
-//! `t4/effects/attack_<k>.png` / `.json` ([`attacks`]).
+//! 4 0x2386C8 the general one, 5 0x239420 an emitter of kind `next`, 7 0x238D28 type 4 faded near the camera). The
+//! attackers' own effects (rows 0x322540, each fighter's pictures and curves): `t4/effects/attack_<k>.png` / `.json`
+//! ([`attacks`]).
 
 use crate::archive::Archive;
 use crate::{gs, index};
@@ -244,6 +245,7 @@ fn kind(elf: &[u8], o: usize) -> Value {
         "spread": [b(0x20), b(0x21), b(0x22)], "gravity": b(0x23) as i8, "alpha_to": u16::from_le_bytes([b(0x24), b(0x25)]),
         "size_to": u16::from_le_bytes([b(0x26), b(0x27)]), "speed": h(0x28), "speed_var": b(0x2A), "tilt": b(0x2B) as i8,
         "turn": b(0x2C) as i8, "cone": b(0x2D), "life_var": b(0x2E), "size_var": b(0x30),
+        "next": b(0x32),
     })
 }
 
@@ -290,6 +292,20 @@ mod tests {
         assert_eq!(
             (k(1, "type"), k(1, "slot"), k(1, "count"), k(1, "rgba")),
             (2.into(), 3.into(), 20.into(), serde_json::json!([128, 8, 0, 0]))
+        );
+        // Laboratory's steam (PCSX2 t4fx15 lab_mist): the vents' emitter 49 waits 360 + 0..255 frames between bursts of
+        // 33, 80 emissions of kind 22 three frames apart
+        assert_eq!(
+            (k(49, "type"), k(49, "life"), k(49, "life_var"), k(49, "next")),
+            (5.into(), 360.into(), 255.into(), 33.into())
+        );
+        assert_eq!(
+            (k(33, "type"), k(33, "bounds"), k(33, "life"), k(33, "next")),
+            (5.into(), 80.into(), 2.into(), 22.into())
+        );
+        assert_eq!(
+            (k(22, "type"), k(22, "slot"), k(22, "alpha"), k(22, "alpha_to")),
+            (7.into(), 10.into(), 180.into(), 20.into())
         );
         // the attackers': Jin's (slot 36) row 9 (type 1, added) and one slot of 30 pictures, its curves read as they are
         // (60 frames, PCSX2 t4fx7's dump); Steve's (64) row 17, two slots of 0x1861B0's curves (its first: size 4.00,
