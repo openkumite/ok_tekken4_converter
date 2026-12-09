@@ -1114,9 +1114,18 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
         let material = |node: &serde_json::Value| {
             let mesh = &doc["meshes"][node["mesh"].as_u64().unwrap_or(0) as usize];
-            doc["materials"][mesh["primitives"][0]["material"].as_u64().unwrap_or(0) as usize]["name"].as_str().unwrap_or("").to_string()
+            doc["materials"][mesh["primitives"][0]["material"].as_u64().unwrap_or(0) as usize]["name"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
         };
-        let glows: Vec<String> = doc["nodes"].as_array().context("no nodes")?.iter().filter(|n| n["extras"]["ps2_billboard"] == true).map(material).collect();
+        let glows: Vec<String> = doc["nodes"]
+            .as_array()
+            .context("no nodes")?
+            .iter()
+            .filter(|n| n["extras"]["ps2_billboard"] == true)
+            .map(material)
+            .collect();
         assert!(glows.len() == 13 && !glows.iter().any(|m| m.starts_with("tex_1120_")), "{glows:?}");
         Ok(())
     }
