@@ -228,7 +228,7 @@ fn wind(elf: &[u8]) -> Value {
 }
 
 /// An arena's floor mist (0x240AE8 at the fight's start: Laboratory's, stage 6, records 0x2D3F38; stage 11's 0x2D4018),
-/// for the pack's scene extras `ps2_mist`: its picture `slot` (the atlas' 10), the drift's `step` (gp-0x71F4: the four sprites a
+/// for the pack's scene extras `ps2_mist`: its picture `slot` (13), the drift's `step` (gp-0x71F4: the four sprites a
 /// particle draws stand this share of the box's width / depth off it, 0x24055C) and its two layers, each a record of 0x70
 /// bytes (the second +0x70): `count` x 8 particles, their `period` (frames), colour `rgb` and `alpha` (128 = 1),
 /// `fade_in` / `fade_out` frames, `size` (x, y: the sprite's half side in 1/800 px at 1 mm deep), `speed` and its
@@ -250,9 +250,8 @@ pub fn mist(elf: &[u8], stage: u16) -> Option<Value> {
             "far": v(0x6C)?}))
     };
     let step = crate::f32le(elf, 0x35F270 - 0x71F4 - 0x17F000)?;
-    // shortcut: 0x240AE8 picks slot 13 (gp-0x50D4), whose upload before the mist's draw in PCSX2 (GS dump of Laboratory)
-    // is the picture of file 58's part 10 (the atlas' slot 10); upgrade when the slots' relocation (0x23AD60) is read
-    Some(json!({"slot": 10, "step": step, "layers": [layer(rec)?, layer(rec + 0x70)?]}))
+    // (0x240AE8's slot 13, gp-0x50D4: PCSX2's upload just before the mist's draw is part 13's picture)
+    Some(json!({"slot": 13, "step": step, "layers": [layer(rec)?, layer(rec + 0x70)?]}))
 }
 
 /// A row of 0x322A80 (spawn 0x23C3F0): `type` the particles' function, `rgba` (128 = 1), `slot` the picture,

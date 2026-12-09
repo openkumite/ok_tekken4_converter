@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 23;
+pub const FORMAT: i64 = 24;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -1210,7 +1210,7 @@ mod tests {
     }
 
     /// `T4_DISC=<Tekken 4 Europe image> cargo test --release floor_mist`: Laboratory's mist is two layers (PCSX2's GS dump
-    /// of its practice: 352 sprites of slot 13 = the atlas' 10, (180, 210, 255) and (200, 200, 255)), 5 and 6 x 8
+    /// of its practice: 352 sprites of slot 13, (180, 210, 255) and (200, 200, 255)), 5 and 6 x 8
     /// particles of 4 sprites.
     #[test]
     fn laboratorys_floor_mist() -> Result<()> {
@@ -1226,7 +1226,7 @@ mod tests {
             (&m["layers"][0]["count"], &m["layers"][1]["count"], &m["step"]),
             (&json!(5), &json!(6), &json!(0.2f32))
         );
-        assert_eq!(m["slot"], json!(10));
+        assert_eq!(m["slot"], json!(13));
         assert!(crate::effects::mist(&a.elf, 5).is_none());
         Ok(())
     }
