@@ -25,8 +25,8 @@
 //!                                t4/front/video/NNN.avi its IPU movies (ipu.rs: the title's 235, the select's sky 246)
 //! assets/t4/cpu.json            the CPU's data (cpu.rs, Europe's discs): the difficulty's parameters, the bodies' reach,
 //!                                the characters' own inputs
-//! assets/t4/camera.json         the event cameras' table by camera code and the scripted cameras' share tracks (cpu.rs,
-//!                                Europe's discs)
+//! assets/t4/camera.json         the event cameras' table by camera code, the scripted cameras' share tracks and the
+//!                                round result camera's tables (cpu.rs, Europe's discs)
 //! assets/t4/video/NN.avi, NN.flac  the movies (movie.rs; NN its number: 01 the opening), `movies.json` ([`movies`])
 //! assets/stages/stage_SSS_pK.glb, stage_SSS_motions_K.glb  arena SSS's people (SSS = 200 + NN, OpenKumite's id) as
 //!                                Tekken Tag's background characters ([`people`]), the manifest's `people` their scripts
@@ -800,6 +800,11 @@ fn front(
     doc.insert(
         "pause_messages".into(),
         guarded("the pause help texts", || crate::menu::messages(&a.read(10).unwrap_or_default()))?.into(),
+    );
+    // (OPTIONS' help lines: file 9, CONTROLLER SETUP's 37-42 and 128 the pause's)
+    doc.insert(
+        "options_messages".into(),
+        guarded("the options' help texts", || crate::menu::messages(&a.read(9).unwrap_or_default()))?.into(),
     );
     // (the COMMAND LIST page's help lines: file 12, its 0 the Demo line)
     doc.insert(

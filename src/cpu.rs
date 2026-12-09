@@ -36,7 +36,7 @@ fn u32_(elf: &[u8], va: usize) -> Option<u32> {
 /// `t4/camera.json`: the event cameras' table (0x31A4C0, read by 0x21F6D0) by a fighter's camera code +0x168 (0..0xD6):
 /// `events[code]` its entries `[flags, weight, id with P1's opponent on the left, on the right]` (an id under 30 a shot
 /// of 0x219BB0, else motion id - 30 of the scripted cameras' bank); `scripts[k]` scripted camera k's tracks
-/// ([`script_tracks`]) for each k the table names.
+/// ([`script_tracks`]) for each k the table names; `result` the round result camera's tables ([`result_camera`]).
 pub fn cameras(elf: &[u8], bank: &[u8]) -> Option<Value> {
     let events = (0..0xD6)
         .map(|v| {
@@ -50,7 +50,25 @@ pub fn cameras(elf: &[u8], bank: &[u8]) -> Option<Value> {
         events.iter().flatten().flat_map(|e| e.iter().skip(2).copied()).filter(|&id| id >= 30).collect();
     let scripts: serde_json::Map<String, Value> =
         ids.iter().filter_map(|&id| Some(((id - 30).to_string(), json!(script_tracks(bank, id - 30)?)))).collect();
-    Some(json!({ "events": events, "scripts": scripts }))
+    Some(json!({ "events": events, "scripts": scripts, "result": result_camera(elf)? }))
+}
+
+/// The round result camera's tables (mode 7: picked by 0x21FE90, run a frame by 0x2201A0): `keys` its shots' 9 key
+/// tables (0x31C688 + 0x40 k: 10 keys of int16 x, y, z mm each, the curve's control points), `offsets` the held shots'
+/// place and look-at offsets (0x31C2E8 + 0x18 k: 6 floats), `wins` the win poses by character (0x31C400: 0xA2 words, a
+/// move's +0x14 or -1; its index % 9 picks the shot) and `stages` each arena's word +4 of 0x31ABB0 (bit k: fight area k
+/// shows a win pose's own shot).
+fn result_camera(elf: &[u8]) -> Option<Value> {
+    let keys = (0..9)
+        .map(|t| (0..10).map(|k| (0..3).map(|i| i16_(elf, 0x31_C688 + 0x40 * t + 6 * k + 2 * i)).collect()).collect())
+        .collect::<Option<Vec<Vec<Vec<i16>>>>>()?;
+    let f32_ = |va: usize| u32_(elf, va).map(f32::from_bits);
+    let offsets = (0..5)
+        .map(|r| (0..6).map(|i| f32_(0x31_C2E8 + 0x18 * r + 4 * i)).collect())
+        .collect::<Option<Vec<Vec<f32>>>>()?;
+    let wins = (0..0xA2).map(|k| u32_(elf, 0x31_C400 + 4 * k)).collect::<Option<Vec<u32>>>()?;
+    let stages = (0..20).map(|k| u16_(elf, 0x31_ABB0 + 8 * k + 4)).collect::<Option<Vec<u16>>>()?;
+    Some(json!({ "keys": keys, "offsets": offsets, "wins": wins, "stages": stages }))
 }
 
 /// The scripted cameras' bank (Europe's file 65, loaded to 0x5D2240 by 0x229984: u16 1, u16 count, u16 4 tracks, u16,
@@ -149,6 +167,11 @@ mod tests {
         assert_eq!(c["events"][0x1B], serde_json::json!([[1, 100, 20, 20], [1, 100, 25, 25]]));
         // (list 19's throw 907, code 199: scripted 0x11E-0x121; 258's share jumps to the camera's at its frame 17)
         assert_eq!(c["events"][199], serde_json::json!([[0x22, 47, 0x11E, 0x11F], [0x72, 47, 0x120, 0x121]]));
+        // (the result camera: PCSX2 t4eng30 TEAM BATTLE's win, mode 7 id 6 on table 0x31C7C8's keys; Beach's areas)
+        assert_eq!(c["result"]["keys"][5][2], serde_json::json!([2000, 0, -1500]));
+        assert_eq!(c["result"]["offsets"][1], serde_json::json!([-7610.0, 0.0, -780.0, -40.0, -200.0, 890.0]));
+        assert_eq!(c["result"]["wins"][0], 6247);
+        assert_eq!(c["result"]["stages"][5], 253);
         assert_eq!(
             c["scripts"]["258"].as_array().map(|s| (s.len(), s[16][7].clone(), s[17][7].clone())),
             Some((160, 8000.into(), 0.into()))
