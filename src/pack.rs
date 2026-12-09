@@ -43,7 +43,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 21;
+pub const FORMAT: i64 = 22;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -593,8 +593,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
             extras.insert("t4_quads".into(), json!(quads));
         }
         // its breakable objects (`t4_breaks`, breaks.rs): each record's id, place (Tekken Tag's, mm), script keys and
-        // quads (indices in `t4_quads`, and in `t4_walls` those standing), and the nodes that start hidden (+0x60 &
-        // 0x800 of those the scripts and debris name)
+        // quads (indices in `t4_quads`, and in `t4_walls` those standing), the nodes that start hidden (+0x60 & 0x800 of
+        // those the scripts and debris name), the debris models and kinds
         let brk = sec(9).map(|mho| crate::breaks::breaks(&body, &secs, mho)).unwrap_or_default();
         if !brk.is_empty() {
             let named = crate::breaks::named(&body, &secs);
@@ -605,13 +605,43 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 .collect::<std::collections::BTreeSet<u16>>()
                 .into_iter()
                 .collect();
+            // (each one's walk-grid cells it alone blocks, within 3 m of it: those the grid made without its quads frees;
+            // [column, row] of `walls`)
+            let all = sec(9).map(walls::quads).unwrap_or_default();
+            let main = extras.get("walls").cloned();
             let records: Vec<Value> = (brk.iter())
                 .map(|b| {
                     let walls: Vec<usize> = b.quads.iter().filter_map(|q| standing.iter().position(|s| s == q)).collect();
-                    json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls})
+                    let at = place_m.point(b.place.map(|v| v / 1000.0));
+                    let rest: Vec<[[f32; 3]; 4]> = (all.iter().enumerate()).filter(|(k, _)| !b.quads.contains(k)).map(|q| *q.1).collect();
+                    let cells = match (&main, walls::grid(&rest, place_mm.base[1], &place_mm, &posts)) {
+                        (Some(g), Some(without)) => walls::freed(g, &without, [at[0], at[2]], 3.0),
+                        _ => vec![],
+                    };
+                    json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls, "cells": cells})
                 })
                 .collect();
-            extras.insert("t4_breaks".into(), json!({"records": records, "hidden": hidden}));
+            // (the debris models the scripts' effects 100 and over throw out: each one's id and nodes (id, place less
+            // the model's origin and turn, arena space mm), the stage's kinds and the arena's placing: base mm, cos, sin)
+            let debris: Vec<Value> = (crate::breaks::debris(&body, &secs).into_iter())
+                .map(|d| {
+                    let nodes: Vec<Value> = (d.nodes.iter())
+                        .filter_map(|&id| nodes.iter().find(|n| n.id == id))
+                        .map(|n| {
+                            let at = [n.t[0] - d.origin[0], n.t[1] - d.origin[1], n.t[2] - d.origin[2]];
+                            json!([n.id, at, n.r.concat(), n.t])
+                        })
+                        .collect();
+                    json!({"id": d.id, "nodes": nodes})
+                })
+                .collect();
+            let kinds: Vec<Value> =
+                (0..30).map(|k| crate::breaks::kind(&a.elf, rel, *v as usize, k).unwrap_or(Value::Null)).collect();
+            let place = [place_mm.base[0], place_mm.base[1], place_mm.base[2], place_mm.cos, place_mm.sin];
+            extras.insert(
+                "t4_breaks".into(),
+                json!({"records": records, "hidden": hidden, "debris": debris, "kinds": kinds, "place": place}),
+            );
         }
         let light = sec(2).and_then(|s| {
             let doc = stage_light::decode(

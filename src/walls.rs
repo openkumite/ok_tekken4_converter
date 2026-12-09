@@ -223,6 +223,25 @@ pub fn blocked(g: &Value, x: f32, z: f32) -> bool {
     byte >> (cx % 8) & 1 != 0
 }
 
+/// The cells `[column, row]` of grid `g` blocked there but not in `without`, their centres within `reach` m of `at`
+/// (x, z): what a breakable object alone blocks.
+// (serde_json's index: Null when missing, never a panic)
+#[allow(clippy::indexing_slicing)]
+pub fn freed(g: &Value, without: &Value, at: [f32; 2], reach: f32) -> Vec<[usize; 2]> {
+    let f = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
+    let (cell, size) = (f(&g["cell"]), [0, 1].map(|k| g["size"][k].as_u64().unwrap_or(0) as usize));
+    let centre = |x: usize, z: usize| {
+        [f(&g["origin"][0]) + (x as f32 + 0.5) * cell, f(&g["origin"][1]) + (z as f32 + 0.5) * cell]
+    };
+    (0..size[1])
+        .flat_map(|z| (0..size[0]).map(move |x| [x, z]))
+        .filter(|&[x, z]| {
+            let c = centre(x, z);
+            (c[0] - at[0]).hypot(c[1] - at[1]) < reach && blocked(g, c[0], c[1]) && !blocked(without, c[0], c[1])
+        })
+        .collect()
+}
+
 /// The distance from `c` to the segment `a`-`b`.
 fn distance(c: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (d, e) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
