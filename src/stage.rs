@@ -179,9 +179,10 @@ pub struct Node { pub chunk: usize, pub chunk_end: usize, pub runtime: bool, pub
 ///   view depth z, less `shift` (+0x78), is nearer than the farther fighter's hips (depth zf) fades to
 ///   (z - shift - `gone`) / (zf - `gone`) x `gain` (+0x74, +0x7c), at least 0 (Underground's crates before the eye).
 /// The factor multiplies vertex alpha; below 1/255 the node is not drawn. RGB is never changed.
-/// `flow`: a Jungle stream tile's start x, and its row's span (mm; see retile_water).
+/// `flow`: a sliding tile's start x, its row's span, the wrap's start and length and the slide a frame (mm; see
+/// retile_water, retile_sand).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub half: f32, pub low: f32, pub gone: f32, pub shift: f32, pub gain: f32, pub radius: f32, pub x: [f32; 3], pub t: [f32; 3], pub flow: Option<[f32; 3]> }
+pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: f32, pub du: f32, pub dv: f32, pub half: f32, pub low: f32, pub gone: f32, pub shift: f32, pub gain: f32, pub radius: f32, pub x: [f32; 3], pub t: [f32; 3], pub flow: Option<[f32; 6]> }
 
 /// Node table of a MAPTK4 section (offsets relative to the section start):
 ///   0x9c  u32 node count
@@ -295,6 +296,7 @@ pub fn nodes(s: &[u8]) -> Vec<Node> {
             let base = off - 0x20;
             let mut map = nodes_map(&s[base..]);
             retile_water(&mut map);
+            retile_sand(&mut map);
             let start = out.len();
             for mut n in map {
                 n.parent = n.parent.map(|p| p + start);
@@ -329,7 +331,40 @@ fn retile_water(nodes: &mut Vec<Node>) {
             let (x, z) = (-12500.0 + 1000.0 * k as f32, -10000.0 + 1000.0 * j as f32);
             let (dx, dz) = (x - c.t[0], z - c.t[2]);
             c.t[0] = x; c.t[2] = z; c.centre[0] += dx; c.centre[2] += dz;
-            c.fx = c.fx.map(|f| Fx { flow: Some([x, lo, hi]), ..f });
+            c.fx = c.fx.map(|f| Fx { flow: Some([x, lo, hi, -12500.0, 24000.0, 15.0]), ..f });
+            add.push(c);
+        }
+    }
+    nodes.retain(|n| !(n.flags == 0xa00 && n.chunk != usize::MAX));
+    nodes.extend(add);
+}
+
+/// Beach's wet sand (POS +0x60 set 202021012 = type 2, 2 x 2 tiles, 10 x 12 blocks; 0x23DDD8 lays it, 0x23E1D8 moves it
+/// a frame; PCSX2 practice RAM, state 23's 480 copies at gp-0x51E0's set +0x14): its 2 x 2 3 m tiles flagged 0xa00,
+/// parked at x -12, -9 m, z -31, -28 m, are copied as 20 columns x 24 rows 3 m apart from there, column i row j showing
+/// tile (i mod 2, j mod 2); each slides -25 mm a frame in x (+0x20; +-3 mm of wobble, +0x30, left out), wrapped over
+/// x -12..48 m, and is drawn only where x > 6.8 m (gp-0x7240) or x >= the shore line at its z (PAL 0x3224F0..0x322530,
+/// the first point below z and the next). The file's parked copy is dropped.
+const SHORE: [(f32, f32); 5] = [(6844.0, -39982.0), (-14268.0, 3690.0), (-6225.0, 19132.0), (-6145.0, 27496.0), (-19093.0, 48247.0)];
+fn retile_sand(nodes: &mut Vec<Node>) {
+    let idx: Vec<usize> = (0..nodes.len()).filter(|&k| nodes[k].flags == 0xa00 && nodes[k].chunk != usize::MAX).collect();
+    let at = |x: f32, z: f32| idx.iter().copied().find(|&k| (nodes[k].t[0] - x).abs() < 1.0 && (nodes[k].t[2] - z).abs() < 1.0);
+    let (x0, z0) = (-12000.3, -30992.2);
+    if idx.len() != 4 || (0..4).any(|t| at(x0 + 3000.0 * (t / 2) as f32, z0 + 3000.0 * (t % 2) as f32).is_none()) { return; }
+    let mut add = Vec::new();
+    for j in 0..24 {
+        let z = z0 + 3000.0 * j as f32;
+        // (the shore line's x at z: 0x23E678's segment from the last point at or above 3, down to the first)
+        let a = (1..4).rev().find(|&k| SHORE[k].1 < z).unwrap_or(0);
+        let ((xa, za), (xb, zb)) = (SHORE[a], SHORE[a + 1]);
+        let lo = ((xa * (zb - z) + xb * (z - za)) / (zb - za)).min(6800.0);
+        for i in 0..20 {
+            let Some(n) = at(x0 + 3000.0 * (i % 2) as f32, z0 + 3000.0 * (j % 2) as f32) else { continue };
+            let mut c = nodes[n];
+            let x = x0 + 3000.0 * i as f32;
+            let (dx, dz) = (x - c.t[0], z - c.t[2]);
+            c.t[0] = x; c.t[2] = z; c.centre[0] += dx; c.centre[2] += dz;
+            c.fx = c.fx.map(|f| Fx { flow: Some([x, lo, f32::INFINITY, x0, 60000.0, -25.0]), ..f });
             add.push(c);
         }
     }

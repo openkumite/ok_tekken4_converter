@@ -68,11 +68,11 @@ fn heli_animation(bld: &mut Builder, root: usize, main: usize, tail: Option<(usi
     bld.animations.push(json!({"name": format!("{name}_flight"), "samplers": samplers, "channels": channels}));
 }
 
-/// A Jungle stream tile's flow (stage::retile_water): +15 mm a frame, wrapped over x -12.5..11.5 m (a loop of 1600
-/// frames), shown only within its row's span (else 1 km down); keys (60 a second) where a straight run starts or ends,
-/// offsets in metres from where it is placed.
-fn flow_animation(bld: &mut Builder, node: usize, x0: f32, lo: f32, hi: f32, name: &str) {
-    let (ts, tr) = flow_keys(x0, lo, hi);
+/// A sliding tile's flow (stage::retile_water, retile_sand): `speed` mm a frame, wrapped over `start` .. `start` +
+/// `span` (a loop of span / |speed| frames), shown only within its row's span `lo` .. `hi` (else 1 km down); keys (60 a
+/// second) where a straight run starts or ends, offsets in metres from where it is placed.
+fn flow_animation(bld: &mut Builder, node: usize, flow: [f32; 6], name: &str) {
+    let (ts, tr) = flow_keys(flow);
     let input = bld.floats(&ts, "SCALAR", true, None);
     let output = bld.floats(&tr, "VEC3", false, None);
     bld.animations.push(json!({"name": format!("{name}_flow{node}"), "samplers": [{"input": input, "output": output, "interpolation": "LINEAR"}],
@@ -80,13 +80,13 @@ fn flow_animation(bld: &mut Builder, node: usize, x0: f32, lo: f32, hi: f32, nam
 }
 
 /// [`flow_animation`]'s keys: times (s) and offsets (m, x y z each).
-fn flow_keys(x0: f32, lo: f32, hi: f32) -> (Vec<f32>, Vec<f32>) {
-    const LOOP: u32 = 1600;
-    let at = |f: u32| -12500.0 + (x0 + 12500.0 + 15.0 * f as f32).rem_euclid(24000.0);
+fn flow_keys([x0, lo, hi, start, span, speed]: [f32; 6]) -> (Vec<f32>, Vec<f32>) {
+    let frames = (span / speed.abs()).round() as u32;
+    let at = |f: u32| start + (x0 - start + speed * f as f32).rem_euclid(span);
     let shown = |f: u32| (lo..hi).contains(&at(f));
-    let steady = |f: u32| f > 0 && f < LOOP && shown(f - 1) == shown(f) && shown(f) == shown(f + 1) && (!shown(f) || (at(f - 1) < at(f) && at(f) < at(f + 1)));
+    let steady = |f: u32| f > 0 && f < frames && shown(f - 1) == shown(f) && shown(f) == shown(f + 1) && (!shown(f) || ((at(f) - at(f - 1)) * speed > 0.0 && (at(f + 1) - at(f)) * speed > 0.0));
     let (mut ts, mut tr) = (Vec::new(), Vec::new());
-    for f in (0..=LOOP).filter(|&f| !steady(f)) {
+    for f in (0..=frames).filter(|&f| !steady(f)) {
         ts.push(f as f32 / 60.0);
         tr.extend_from_slice(&if shown(f) { [(at(f) - x0) * 0.001, 0.0, 0.0] } else { [0.0, -1000.0, 0.0] });
     }
@@ -98,12 +98,16 @@ mod flow_tests {
     /// a full row's tile slides 15 mm a frame and wraps once a loop; a short row's hides outside its span
     #[test]
     fn flow_keys_loop() {
-        let (ts, tr) = super::flow_keys(-500.0, -12500.0, 11500.0);
+        let (ts, tr) = super::flow_keys([-500.0, -12500.0, 11500.0, -12500.0, 24000.0, 15.0]);
         assert_eq!((ts.len(), ts[0], ts[ts.len() - 1]), (4, 0.0, 1600.0 / 60.0));
         assert_eq!(&tr[..3], &tr[tr.len() - 3..]);
         assert!((tr[3] - 0.015 * (ts[1] * 60.0).round()).abs() < 1e-4);
-        let (_, tr) = super::flow_keys(-12500.0, -2440.0, 6050.0);
+        let (_, tr) = super::flow_keys([-12500.0, -2440.0, 6050.0, -12500.0, 24000.0, 15.0]);
         assert!(tr.chunks(3).any(|k| k[1] == -1000.0) && tr.chunks(3).all(|k| k[1] == -1000.0 || k[1] == 0.0));
+        // (Beach's wet sand: -25 mm a frame over 60 m, hidden below its row's shore line)
+        let (ts, tr) = super::flow_keys([0.0, -4754.0, f32::INFINITY, -12000.0, 60000.0, -25.0]);
+        assert_eq!(ts[ts.len() - 1], 2400.0 / 60.0);
+        assert!(tr.chunks(3).any(|k| k[1] == -1000.0) && tr.chunks(3).any(|k| k[0] < -0.02 && k[1] == 0.0));
     }
 }
 
@@ -117,7 +121,7 @@ pub struct Stats { pub batches: usize, pub verts: usize, pub tris: usize, pub ma
 /// on this stage (measured from a PCSX2 capture); those layers get a flat colour.
 /// `focus`: fight-area centre (metres), the point runtime objects (helicopters) circle and light.
 /// `lamps`: lamp-head texture addresses that get estimated flare billboards (see main.rs).
-pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>) -> (Vec<u8>, Stats) {
+pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>) -> (Vec<u8>, Stats) {
     let ups: Vec<gs::Upload> = gs::scan_uploads(container).into_iter()
         .filter(|u| banks.is_empty() || banks.iter().any(|r| r.contains(&u.data.start)))
         .collect();
@@ -556,7 +560,11 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 }
             }
         }
-        if let (false, Some(id)) = (far, brks.get(&lod)) { node["extras"]["ps2_brk"] = json!(id); }
+        if let (false, Some(id)) = (far, brks.get(&lod)) {
+            node["extras"]["ps2_brk"] = json!(id);
+            // (a set of type 3's node: kept under the eye in x and z, the engine moving it)
+            if eye.contains(id) { node["extras"]["ps2_eye"] = json!(true); }
+        }
         if recv_ids.contains(&lod) && !far {
             let mut ex = node.get("extras").cloned().unwrap_or(json!({}));
             ex["ps2_shadow_recv"] = json!(true);
@@ -572,7 +580,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             node["extras"] = ex;
         }
         let ni = bld.node(node);
-        if let (false, Some((crate::stage::Fx { flow: Some([x0, lo, hi]), .. }, _))) = (far, node_fx.get(&lod)) { flow_animation(&mut bld, ni, *x0, *lo, *hi, name); }
+        if let (false, Some((crate::stage::Fx { flow: Some(flow), .. }, _))) = (far, node_fx.get(&lod)) { flow_animation(&mut bld, ni, *flow, name); }
         bld.scene_roots.push(ni);
     }
     // The effects it starts at once (`arena::emitters`): kind, place (m), YXZ angles

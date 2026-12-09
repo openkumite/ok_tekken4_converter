@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 28, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 29, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -238,6 +238,12 @@ frame (13 to 17) and wrapping over x -12.5..11.5 m; the rows at z -5, -4, -3 m o
 1600 frames a loop, a tile outside its row's span 1 km down). The tiles keep their stored normals: the VU1 program
 (mode 1, micro address 0xF0) reflects the eye's way with its height scaled by VU1 vf2.w = 3 (as Tekken Tag's flag 8)
 and maps R to ((R.x + 1) / 2, (R.z + 1) / 2) of the fisheye sky picture.
+The sets in POS +0x60 with ids over 99999999 (type, node grid, columns, rows: 0x23DDD8 lays them, 0x23E1D8 moves them
+a frame) are these runtime copies. BEACH's 202021012 is its wet sand: 2 x 2 3 m tiles (nodes 1-4, parked at x -12, -9 m,
+z -31, -28 m) as 20 columns x 24 rows, column i row j showing tile (i mod 2, j mod 2), sliding -25 mm a frame over x
+-12..48 m and drawn only where x > 6.8 m or right of the shore line at its z (PAL 0x3224F0): `stage::retile_sand`.
+A set of type 3 (301010101 on BEACH and JUNGLE: the water's env ring, node 99) is one copy kept at the eye's x and z
+(PCSX2 RAM, states of both); its node carries `ps2_eye` and OpenKumite moves it so.
 GS multiply passes (Cd * As) brighten where texel alpha exceeds 0x80 (JUNGLE's sunlit ground patches and caustics:
 palette alpha up to 0xff). Those layers carry the raw GS alpha (PNG 128 = 1.0) with `extras.ps2_alpha_raw`, and the
 gallery blends Cd * f as Cd * max(f - 1, 0) + Cd * min(f, 1). AIRPORT against its capture: unchanged (mean diff

@@ -163,6 +163,8 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Opti
         Some((mv, bk, v)) => stage_obj::rig_motions(body, sections, &stage::nodes(&body[a..b]), mv, bk, v),
         None => Default::default(),
     };
-    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, glow, &vents, camera.target, &rig_motion);
+    // (the nodes of a set of type 3 (id 3xxxxxxxx in POS +0x60): 0x23E1D8 lays its one copy at the eye's x, z)
+    let eye: std::collections::BTreeSet<u16> = crate::breaks::debris(body, sections).into_iter().filter(|d| d.id / 100_000_000 == 3).flat_map(|d| d.nodes).collect();
+    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, glow, &vents, camera.target, &rig_motion, &eye);
     Some((glb, st, camera))
 }
