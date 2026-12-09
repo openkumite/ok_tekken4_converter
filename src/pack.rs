@@ -42,7 +42,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 14;
+pub const FORMAT: i64 = 15;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -694,12 +694,17 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
 /// in the same layout), the ARCADE / TIME ATTACK select (with their RESULTS) and the PRACTICE select (Europe's 21
 /// screens are files 1389-1409, each its title's picture first: STORY BATTLE 1391 ... MEMORY CARD 1408).
 /// shortcut: Europe's files only (the NTSC select layouts are not located); upgrade with SLUS-203.28's.
-const FRONT_SCREENS: [(&str, u16); 8] = [
+const FRONT_SCREENS: [(&str, u16); 11] = [
     ("frame", 59),
     ("mode_select", 1399),
     ("vs_select", 1393),
     ("arcade_select", 1392),
     ("practice_select", 1396),
+    // (TEAM BATTLE's select and RESULTS, SURVIVAL's select and RESULTS: 0x26CD40 draws the latter's nodes 3005-4045, the
+    // page 448 below the select's; TRAINING's menu)
+    ("team_select", 1394),
+    ("survival_select", 1395),
+    ("training", 1397),
     ("freestyle", 1401),
     // (PRACTICE's fight HUD: the DAMAGE line and the rest of the layout 0x24E120 draws, gp-0x5084)
     ("practice_hud", 1389),
