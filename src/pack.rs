@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 26;
+pub const FORMAT: i64 = 27;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -768,7 +768,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
 /// in the same layout), the ARCADE / TIME ATTACK select (with their RESULTS) and the PRACTICE select (Europe's 21
 /// screens are files 1389-1409, each its title's picture first: STORY BATTLE 1391 ... MEMORY CARD 1408).
 /// shortcut: Europe's files only (the NTSC select layouts are not located); upgrade with SLUS-203.28's.
-const FRONT_SCREENS: [(&str, u16); 13] = [
+const FRONT_SCREENS: [(&str, u16); 19] = [
     ("frame", 59),
     ("mode_select", 1399),
     ("vs_select", 1393),
@@ -788,6 +788,13 @@ const FRONT_SCREENS: [(&str, u16); 13] = [
     ("pause", 1400),
     // (the records: CHARACTER USAGE, GREATEST SURVIVORS, TIME ATTACK, TRAINING, TEKKEN FORCE pages, the big letters)
     ("records", 1409),
+    // (OPTIONS and its pages: GAME OPTIONS, SOUND OPTIONS, CONTROLLER SETUP, ADJUST DISPLAY, MEMORY CARD (PS2))
+    ("options", 1403),
+    ("game_options", 1404),
+    ("sound_options", 1405),
+    ("controller", 1406),
+    ("display", 1407),
+    ("memory_card", 1408),
 ];
 
 /// The front end (`t4/front/front.json`): each of [`FRONT_SCREENS`] as `t4/front/NAME.json` (menu.rs's nodes and the
