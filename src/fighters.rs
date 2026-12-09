@@ -16,6 +16,7 @@
 //!                             "type" (+0x32: 0 a move, 5 a follow-up, 6 a header; others hidden), "demo": pads,
 //!                             "moves": the move indices it enters}],
 //!                             "rounds": the round chains (movelist.rs `rounds`: intro, win, ... with their odds),
+//!                             "training": TRAINING's drills and the rows' move patterns (movelist.rs `training`),
 //!                             "sounds": {move: [[frame, "file", path, volume] or [frame, "line", nibble, index,
 //!                             "self" / "opp"]]} (commands 0xb9-0xbc, fighter_snd.rs), "lines": {"2" / "3" / "4":
 //!                             [[path, volume] or null]} (its EE voice bank's lines), "cameras": its intro /
@@ -84,6 +85,7 @@ pub fn export(
             d.insert("lines".into(), lines);
             d.insert("random_lines".into(), json!(info.voice(usize::from(s)).and_then(|n| info.choices(n))));
             d.insert("rounds".into(), rounds.unwrap_or_default());
+            d.insert("training".into(), crate::movelist::training(&keyed).unwrap_or_default());
             d.insert("cameras".into(), cameras(a, rel.entry(LIST_FILE + 1 + 6 * s)).unwrap_or_default());
             d.insert("hands".into(), hands(a, rel.entry(LIST_FILE + 1 + 6 * s)).unwrap_or_default());
         }
