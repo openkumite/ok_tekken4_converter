@@ -8,7 +8,8 @@
 //!                                passes), under a root node that puts the start the PS2's versus fight takes where
 //!                                Tekken Tag's is (the fighters' midpoint at the origin on the floor, P1 towards -x);
 //!                                scene extras: `t4`, `walls` / `camera_walls` (walls.rs), `t4_floor`, `t4_walls`,
-//!                                `t4_quads` (the walls' quads for Tekken 4's rules), `fighter_light`
+//!                                `t4_quads` (the walls' quads for Tekken 4's rules), `fighter_light`, `ps2_mist`
+//!                                (Laboratory's floor mist: effects.rs `mist`)
 //! assets/t4/sound/stage_NN_ID.flac  its ambient sounds (stage_snd.rs; their roles in the manifest)
 //! assets/t4/music/stage_NN.flac  its song (bgm.rs: intro and loop body; the loop's start in the manifest)
 //! assets/pictures/t4/select_NN_K.png  the VS stage select's pictures of arena NN (file 113, PAL 242), K its areas
@@ -42,7 +43,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 20;
+pub const FORMAT: i64 = 21;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -623,6 +624,9 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         if let Some(l) = &light {
             extras.insert("fighter_light".into(), l.clone());
         }
+        if let Some(m) = (a.release == index::Release::Pal).then(|| crate::effects::mist(&a.elf, *v)).flatten() {
+            extras.insert("ps2_mist".into(), m);
+        }
         let glb = placed(&glb, m, &extras).with_context(|| format!("file {id}: t4conv's glb"))?;
         let file = format!("t4/stage_{v:02}.glb");
         out.write(&format!("assets/{file}"), &glb)?;
@@ -1158,6 +1162,28 @@ mod tests {
             .map(material)
             .collect();
         assert!(glows.len() == 13 && !glows.iter().any(|m| m.starts_with("tex_1120_")), "{glows:?}");
+        Ok(())
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release floor_mist`: Laboratory's mist is two layers (PCSX2's GS dump
+    /// of its practice: 352 sprites of slot 13 = the atlas' 10, (180, 210, 255) and (200, 200, 255)), 5 and 6 x 8
+    /// particles of 4 sprites.
+    #[test]
+    fn laboratorys_floor_mist() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let a = crate::archive::Archive::open(disc.data()?)?;
+        let m = crate::effects::mist(&a.elf, 6).context("no mist")?;
+        assert_eq!(
+            (&m["layers"][0]["rgb"], &m["layers"][1]["rgb"]),
+            (&json!([180, 210, 255]), &json!([200, 200, 255]))
+        );
+        assert_eq!(
+            (&m["layers"][0]["count"], &m["layers"][1]["count"], &m["step"]),
+            (&json!(5), &json!(6), &json!(0.2f32))
+        );
+        assert_eq!(m["slot"], json!(10));
+        assert!(crate::effects::mist(&a.elf, 5).is_none());
         Ok(())
     }
 }

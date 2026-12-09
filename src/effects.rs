@@ -227,6 +227,34 @@ fn wind(elf: &[u8]) -> Value {
     Value::Array(stages)
 }
 
+/// An arena's floor mist (0x240AE8 at the fight's start: Laboratory's, stage 6, records 0x2D3F38; stage 11's 0x2D4018),
+/// for the pack's scene extras `ps2_mist`: its picture `slot` (the atlas' 10), the drift's `step` (gp-0x71F4: the four sprites a
+/// particle draws stand this share of the box's width / depth off it, 0x24055C) and its two layers, each a record of 0x70
+/// bytes (the second +0x70): `count` x 8 particles, their `period` (frames), colour `rgb` and `alpha` (128 = 1),
+/// `fade_in` / `fade_out` frames, `size` (x, y: the sprite's half side in 1/800 px at 1 mm deep), `speed` and its
+/// spread `speed_var` (1/16 mm a frame), the box `x` / `y` / `z` (mm, the arena's), the wave's size `wave` (mm) and
+/// `wave_period` (frames), the alpha gone `near` / `far` (mm deep). None elsewhere or off PAL.
+pub fn mist(elf: &[u8], stage: u16) -> Option<Value> {
+    let rec = match stage {
+        6 => 0x2D3F38,
+        11 => 0x2D4018,
+        _ => return None,
+    };
+    let i = |va: usize| crate::u32le(elf, va - 0x17F000).map(|v| v as i32);
+    let layer = |r: usize| -> Option<Value> {
+        let v = |o: usize| i(r + o);
+        Some(json!({"count": v(0)?, "period": v(4)?, "rgb": [v(8)?, v(0xC)?, v(0x10)?], "alpha": v(0x14)?,
+            "fade_in": v(0x18)?, "fade_out": v(0x1C)?, "size": [v(0x20)?, v(0x24)?], "speed": [v(0x28)?, v(0x2C)?, v(0x30)?],
+            "speed_var": [v(0x34)?, v(0x38)?, v(0x3C)?], "x": [v(0x40)?, v(0x44)?], "y": [v(0x48)?, v(0x4C)?],
+            "z": [v(0x50)?, v(0x54)?], "wave": [v(0x58)?, v(0x5C)?, v(0x60)?], "wave_period": v(0x64)?, "near": v(0x68)?,
+            "far": v(0x6C)?}))
+    };
+    let step = crate::f32le(elf, 0x35F270 - 0x71F4 - 0x17F000)?;
+    // shortcut: 0x240AE8 picks slot 13 (gp-0x50D4), whose upload before the mist's draw in PCSX2 (GS dump of Laboratory)
+    // is the picture of file 58's part 10 (the atlas' slot 10); upgrade when the slots' relocation (0x23AD60) is read
+    Some(json!({"slot": 10, "step": step, "layers": [layer(rec)?, layer(rec + 0x70)?]}))
+}
+
 /// A row of 0x322A80 (spawn 0x23C3F0): `type` the particles' function, `rgba` (128 = 1), `slot` the picture,
 /// `blend` (0 alpha, 1 added, 2 taken off, 3 multiplied: 0x23B984), `flags` (+0xB: 2 the rest of the row is read, 4 the
 /// start inside a sphere, 0x10, 0x20 / 0x40 / 0x80 the picture's ways, 0x40 a flat quad on the floor), `scale` (+0xC:
