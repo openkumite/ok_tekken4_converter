@@ -8,6 +8,7 @@
 //! or "not this format", never a panic.
 
 pub mod archive;
+pub mod breaks;
 pub mod cloth;
 pub mod cpu;
 pub mod effects;

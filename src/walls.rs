@@ -85,7 +85,7 @@ pub fn quads(mho: &[u8]) -> Vec<[[f32; 3]; 4]> {
 }
 
 /// [`quads`] and where each starts.
-fn quads_at(mho: &[u8]) -> Vec<([[f32; 3]; 4], usize)> {
+pub(crate) fn quads_at(mho: &[u8]) -> Vec<([[f32; 3]; 4], usize)> {
     let f = |o: usize| crate::f32le(mho, o);
     let mut out = vec![];
     // (the pillars', then the walls')

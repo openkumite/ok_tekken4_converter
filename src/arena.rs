@@ -149,7 +149,7 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Opti
     if b > body.len() || !stage::is_stage(&body[a..b]) { return None; }
     let mut parsed = stage::parse(&body[a..b]);
     stage::tag_maps(&mut parsed, &body[a..b]);
-    let batches = stage::place(parsed, &stage::nodes(&body[a..b]));
+    let batches = stage::place(parsed, &stage::nodes(&body[a..b]), &crate::breaks::named(body, sections));
     let mut camera = arena_camera(body, sections, &batches).unwrap_or_else(fallback_camera);
     if batches.is_empty() { return None; }
     if let Some(c) = measured_camera(name) { camera = StageCamera { fighters: camera.fighters, areas: std::mem::take(&mut camera.areas), ..c }; }

@@ -162,6 +162,8 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut lods: BTreeMap<u32, (f32, [f32; 3])> = BTreeMap::new();
     let mut node_fx: BTreeMap<u32, (crate::stage::Fx, [f32; 3])> = BTreeMap::new();
     let mut recv_ids: std::collections::BTreeSet<u32> = Default::default();
+    // (the nodes a script shows or hides: their ids, `ps2_brk`)
+    let mut brks: BTreeMap<u32, u16> = BTreeMap::new();
     let mut shadow_only: std::collections::BTreeSet<u32> = Default::default();
     #[allow(clippy::type_complexity)]
     let mut billboards: Vec<([f32; 3], Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[u8; 4]>, usize, Option<(u32, f32, [f32; 3])>)> = Vec::new();
@@ -307,7 +309,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             let dst_masked = uses_ad && b.blend && alpha_masks.contains(&key);
             let lod_id = match (b.rig, b.lod) {
                 (Some((g, slot, _)), _) => { let id = RIG | (g << 8) | slot as u32; if let Some(f) = b.fx { node_fx.insert(id, f); } id }
-                (None, Some((id, dd, c))) => { lods.insert(id, (dd, c)); if let Some(f) = b.fx { node_fx.insert(id, f); } if b.recv { recv_ids.insert(id); } if b.recv && b.runtime { shadow_only.insert(id); } id }
+                (None, Some((id, dd, c))) => { lods.insert(id, (dd, c)); if let Some(b) = b.brk { brks.insert(id, b); } if let Some(f) = b.fx { node_fx.insert(id, f); } if b.recv { recv_ids.insert(id); } if b.recv && b.runtime { shadow_only.insert(id); } id }
                 _ => u32::MAX,
             };
             let piv = b.rig.map(|r| r.2).unwrap_or([0.0; 3]);
@@ -538,6 +540,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 }
             }
         }
+        if let (false, Some(id)) = (far, brks.get(&lod)) { node["extras"]["ps2_brk"] = json!(id); }
         if recv_ids.contains(&lod) && !far {
             let mut ex = node.get("extras").cloned().unwrap_or(json!({}));
             ex["ps2_shadow_recv"] = json!(true);

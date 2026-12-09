@@ -42,7 +42,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 18;
+pub const FORMAT: i64 = 19;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -562,16 +562,21 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
             extras.insert("t4_floor".into(), json!(floor));
         }
         let y = place_mm.base[1];
-        let segments: Vec<Value> = (quads.iter().zip(sec(9).map(walls::faces).unwrap_or_default()))
-            .filter(|(q, _)| {
+        // (the quads standing at the fighters' height: `t4_walls`' segments)
+        let standing: Vec<usize> = (quads.iter().enumerate())
+            .filter(|(_, q)| {
                 let (lo, hi) = q.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
                 lo < y + 2000.0 && hi > y
             })
+            .map(|(k, _)| k)
+            .collect();
+        let faces = sec(9).map(walls::faces).unwrap_or_default();
+        let segments: Vec<Value> = (standing.iter().filter_map(|&k| Some((quads.get(k)?, faces.get(k)?))))
             .map(|(q, (_, n))| {
                 // (the quad's two lowest corners)
                 let mut c = q.map(|p| place_mm.point(p).map(|v| v / 1000.0));
                 c.sort_by(|a, b| a[1].total_cmp(&b[1]));
-                let ([ax, _, az], [bx, _, bz], [nx, _, nz]) = (c[0], c[1], place_m.dir(n));
+                let ([ax, _, az], [bx, _, bz], [nx, _, nz]) = (c[0], c[1], place_m.dir(*n));
                 json!([ax, az, bx, bz, nx, nz])
             })
             .collect();
@@ -585,6 +590,27 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
             .collect();
         if !quads.is_empty() {
             extras.insert("t4_quads".into(), json!(quads));
+        }
+        // its breakable objects (`t4_breaks`, breaks.rs): each record's id, place (Tekken Tag's, mm), script keys and
+        // quads (indices in `t4_quads`, and in `t4_walls` those standing), and the nodes that start hidden (+0x60 &
+        // 0x800 of those the scripts and debris name)
+        let brk = sec(9).map(|mho| crate::breaks::breaks(&body, &secs, mho)).unwrap_or_default();
+        if !brk.is_empty() {
+            let named = crate::breaks::named(&body, &secs);
+            let nodes = sec(8).map(|s| guarded(name, || crate::stage::nodes(s))).transpose()?.unwrap_or_default();
+            let hidden: Vec<u16> = (nodes.iter())
+                .filter(|n| n.flags & 0x800 != 0 && named.contains(&n.id))
+                .map(|n| n.id)
+                .collect::<std::collections::BTreeSet<u16>>()
+                .into_iter()
+                .collect();
+            let records: Vec<Value> = (brk.iter())
+                .map(|b| {
+                    let walls: Vec<usize> = b.quads.iter().filter_map(|q| standing.iter().position(|s| s == q)).collect();
+                    json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls})
+                })
+                .collect();
+            extras.insert("t4_breaks".into(), json!({"records": records, "hidden": hidden}));
         }
         let light = sec(2).and_then(|s| {
             let doc = stage_light::decode(
