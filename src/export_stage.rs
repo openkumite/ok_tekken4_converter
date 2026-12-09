@@ -314,6 +314,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             } else if uses_ad && b.blend && alpha_masks.contains(&key) {
                 *overlay_mats.entry((material, "dst_alpha")).or_insert_with(|| bld.tagged_material(material, "ps2_dst_alpha", json!(true)))
             } else { material };
+            let material = if b.z0 { *overlay_mats.entry((material, "z0")).or_insert_with(|| bld.tagged_material(material, "ps2_z0", json!(true))) } else { material };
             let dst_masked = uses_ad && b.blend && alpha_masks.contains(&key);
             let lod_id = match (b.rig, b.lod) {
                 (Some((g, slot, _)), _) => { let id = RIG | (g << 8) | slot as u32; if let Some(f) = b.fx { node_fx.insert(id, f); } id }
