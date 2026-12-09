@@ -290,3 +290,42 @@ pub fn command_list(unkeyed: &[u8]) -> Vec<(String, String, u16)> {
         Some((s(u(r + 4)), s(u(r + 0x10)), t))
     }).collect()
 }
+
+/// TRAINING's drills and the move-name matcher's patterns (0x1B26B0 / 0x1D4318), as `{"base": header +0xDA (an element
+/// from it on names a group of block 16), "seq": block 12's u16s (the patterns' elements, 0 ending one; 0xFFFF skips
+/// history; the drills' and the rows' chains' row lists), "groups": block 16's (start in seq, 1: any move but those),
+/// "patterns": block 17's (steps allowed, start in seq), "drills": block 18's (start in seq, rows), "rows": each COMMAND
+/// LIST row's (+0x2C chain start in seq or -1, +0x2E first pattern or -1, +0x30 patterns)}`.
+pub fn training(unkeyed: &[u8]) -> Option<serde_json::Value> {
+    let d = decompress(unkeyed);
+    let u = |o: usize| d.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let h = |o: usize| d.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let blk = |i: usize| Some((u(0xdc + 8 * i)? + 0x1a0, u(0xe0 + 8 * i)?.min(1 << 16)));
+    let halves = |i: usize, w: usize| -> Option<Vec<Vec<u16>>> {
+        let (o, n) = blk(i)?;
+        (0..n).map(|k| (0..w).map(|j| h(o + 2 * (w * k + j))).collect()).collect()
+    };
+    let seq: Vec<u16> = halves(12, 1)?.concat();
+    let (ro, rn) = blk(15)?;
+    let rows: Vec<[i16; 3]> = (0..rn).map(|i| Some([0x2c, 0x2e, 0x30].map(|k| h(ro + 0x38 * i + k).unwrap_or(0) as i16))).collect::<Option<_>>()?;
+    Some(serde_json::json!({"base": h(0xda)?, "seq": seq, "groups": halves(16, 2)?, "patterns": halves(17, 2)?, "drills": halves(18, 2)?, "rows": rows}))
+}
+
+#[cfg(test)]
+mod training_tests {
+    /// `T4_DISC=..`: Kazuya's (slot 56) drills and drill 1's rows as PCSX2's RAM held them in TRAINING (t4eng28: header
+    /// +0x16C 0x14088F, 0x908A5, 0x908AF; block 12 from 2191 the rows 3, 2, 20, ...).
+    #[test]
+    fn kazuyas_drills_as_pcsx2() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let rel = a.release;
+        let t = super::training(&a.read_keyed(rel.entry(320 + 6 * 56))?).ok_or_else(|| anyhow::anyhow!("no training"))?;
+        assert_eq!(t["drills"], serde_json::json!([[2191, 20], [2213, 9], [2223, 9]]));
+        let seq: Vec<u64> = t["seq"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()).collect();
+        assert_eq!(seq.get(2191..2212), Some(&[3, 2, 20, 9, 14, 12, 39, 42, 64, 7, 6, 22, 19, 34, 15, 10, 33, 63, 11, 51, 0][..]));
+        assert_eq!(t["rows"].as_array().map(Vec::len), Some(71));
+        Ok(())
+    }
+}
