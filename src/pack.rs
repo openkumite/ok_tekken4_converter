@@ -10,6 +10,8 @@
 //!                                scene extras: `t4`, `walls` / `camera_walls` (walls.rs), `t4_floor`, `t4_walls`,
 //!                                `t4_quads` (the walls' quads for Tekken 4's rules), `fighter_light`, `ps2_mist`
 //!                                (Laboratory's floor mist: effects.rs `mist`)
+//! assets/t4/flyby_NN.json       its fly-through (flyby.rs: section 12, the records screen's background), keys in
+//!                                Tekken Tag's place; the manifest entry's `flyby`
 //! assets/t4/sound/stage_NN_ID.flac  its ambient sounds (stage_snd.rs; their roles in the manifest)
 //! assets/t4/music/stage_NN.flac  its song (bgm.rs: intro and loop body; the loop's start in the manifest)
 //! assets/pictures/t4/select_NN_K.png  the VS stage select's pictures of arena NN (file 113, PAL 242), K its areas
@@ -34,7 +36,7 @@
 //! ```
 //!
 //! A stage's manifest entry: `id` (the arena's number), `name`, `file`, `name_picture`, `pictures`, `starts`, `start`,
-//! `music`, `loop_start` and `seconds`, `sounds` (stage_snd.rs's roles, positions in Tekken Tag's place, metres).
+//! `music`, `loop_start` and `seconds`, `flyby`, `sounds` (stage_snd.rs's roles, positions in Tekken Tag's place, metres).
 use crate::archive::Archive;
 use crate::walls::{self, Place};
 use crate::{adpcm, arena, bgm, container, index, stage_light, stage_obj, stage_snd, tim2};
@@ -43,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 22;
+pub const FORMAT: i64 = 23;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -695,6 +697,18 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         let areas: Vec<[f32; 4]> =
             camera.areas.iter().map(|[a, b]| (spot(*a), spot(*b))).map(|(a, b)| [a[0], a[2], b[0], b[2]]).collect();
         entry.insert("areas".into(), json!(areas));
+        // its fly-through (section 12, flyby.rs): the records screen's background, its keys in Tekken Tag's place
+        if let Some(mut fb) = sec(12).and_then(crate::flyby::decode) {
+            for k in fb.get_mut("keys").and_then(Value::as_array_mut).into_iter().flatten() {
+                let [ex, ey, ez, tx, ty, tz, roll, fov]: [f32; 8] =
+                    std::array::from_fn(|i| k.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32);
+                let ([ex, ey, ez], [tx, ty, tz]) = (place_m.point([ex, ey, ez]), place_m.point([tx, ty, tz]));
+                *k = json!([ex, ey, ez, tx, ty, tz, roll, fov]);
+            }
+            let f = format!("t4/flyby_{v:02}.json");
+            out.write(&format!("assets/{f}"), &serde_json::to_vec(&fb)?)?;
+            entry.insert("flyby".into(), json!(f));
+        }
         if let Some(p) = people {
             entry.insert("people".into(), p);
         }

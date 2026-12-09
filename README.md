@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 22, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 23, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -175,8 +175,9 @@ pass. Single-quad billboards centred on the origin (flare prototypes placed at r
 skipped.
 The last node of a map flagged 0x202 (+0x60) holding one flat quad is a runtime receiver (MALL: 1 m fighter shadow
 blob template at the origin; HON-MARU: a floor-sized quad textured from stale VRAM, a calligraphy plaque) and is
-skipped, unless it receives the shadow (HON-MARU's, its +0x90 byte 1, the arena's only receiver: exported with
-`ps2_shadow_only`, drawn only as the shadow).
+skipped, unless it receives the shadow (HON-MARU's, its +0x90 byte 1, the arena's only receiver). Every receiver
+(+0x90 byte 1) is exported with `ps2_shadow_only`, drawn only as the shadow: a PCSX2 GS dump of JUNGLE's frame has no
+draw of its receivers' 8x8 grey picture, which showed as a grey ribbon through the floor's gaps.
 Texture sub-bank k belongs to MAPTK4 sub-map k (each batch samples its map's sub-bank). Blends that read
 destination alpha (ALPHA_1 C = Ad, e.g. 0x58 reflections) are weighted by the alpha the base pass wrote (texel x
 vertex alpha). Horizontal faces filled from a solid-colour texture patch (SHINJUKU's road plane 1 cm above the
