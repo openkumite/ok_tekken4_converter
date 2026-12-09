@@ -14,6 +14,7 @@ pub mod cpu;
 pub mod effects;
 pub mod fight;
 pub mod fighters;
+pub mod force;
 pub mod ik;
 pub mod ipu;
 pub mod moves;

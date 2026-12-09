@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 29;
+pub const FORMAT: i64 = 30;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -406,7 +406,7 @@ fn people(
 }
 
 /// The glb with its scene's nodes under a root node of matrix `m` (column-major) and `extras` added to its scene's.
-fn placed(glb: &[u8], m: [f32; 16], extras: &serde_json::Map<String, Value>) -> Option<Vec<u8>> {
+pub(crate) fn placed(glb: &[u8], m: [f32; 16], extras: &serde_json::Map<String, Value>) -> Option<Vec<u8>> {
     let len = crate::u32le(glb, 12)? as usize;
     let mut doc: Value = serde_json::from_slice(glb.get(20..20 + len)?).ok()?;
     let scene = doc.get_mut("scenes")?.get_mut(0)?.as_object_mut()?;
@@ -434,7 +434,7 @@ fn placed(glb: &[u8], m: [f32; 16], extras: &serde_json::Map<String, Value>) -> 
 /// the ambient and each light index 1..3 over the stage's records by normalised 1/distance weights. Directions turned
 /// by `place`. shortcut: once, at the start's midpoint (the game: per fighter, every frame); upgrade: the engine
 /// blends the records itself.
-fn fighter_light(doc: &Value, at: [f32; 3], place: &Place) -> Value {
+pub(crate) fn fighter_light(doc: &Value, at: [f32; 3], place: &Place) -> Value {
     let pos =
         |v: &Value| [0, 1, 2].map(|k| v.pointer(&format!("/pos/{k}")).and_then(Value::as_f64).unwrap_or(0.0) as f32);
     let vec3 =
@@ -740,6 +740,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
     }
     out.write("assets/t4/walls.glb", &walls(&mut a)?)?;
     let fighters = crate::fighters::export(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b), &|m| ctx.log(m))?;
+    let force = crate::force::export(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b), &|m| ctx.log(m))?;
     hud(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
     crate::effects::export(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
     if rel == index::Release::Pal {
@@ -758,7 +759,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         movies(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b), &|m| ctx.log(m))?;
     }
     let disc = if rel == index::Release::Pal { "SCES-50878" } else { "SLUS-20328" };
-    let manifest = json!({"pack": KIND, "format": FORMAT, "source": {"image": src.name(), "disc": disc, "release": format!("{rel:?}")}, "stages": stages, "fighters": fighters, "skipped": skip});
+    let manifest = json!({"pack": KIND, "format": FORMAT, "source": {"image": src.name(), "disc": disc, "release": format!("{rel:?}")}, "stages": stages, "fighters": fighters, "force": force, "skipped": skip});
     out.write("manifest.json", &serde_json::to_vec_pretty(&manifest)?)?;
     Ok(manifest)
 }
