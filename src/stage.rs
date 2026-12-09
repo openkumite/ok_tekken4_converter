@@ -51,6 +51,8 @@ pub struct Batch {
     /// Header word 10 = 8: UV scrolled at runtime (water, sea; the two AIRPORT captures
     /// show these layers shifted along U only). Speed is set by game code.
     pub scroll: bool,
+    /// Placed by a node with an id (+0x98, see Node::id).
+    pub brk: Option<u16>,
 }
 
 fn f(d: &[u8], o: usize) -> f32 { f32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
@@ -130,6 +132,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                                     map: 0,
                                     runtime: false,
                                     rig: None,
+                                    brk: None,
                                     scroll,
                                 });
                             }
@@ -151,7 +154,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
 /// World position = v * R + T (row vectors); several nodes may share a chunk
 /// (instancing: landing gear wheels, lamps, crates).
 #[derive(Debug, Clone, Copy)]
-pub struct Node { pub chunk: usize, pub chunk_end: usize, pub runtime: bool, pub r: [[f32; 3]; 3], pub t: [f32; 3], pub draw_dist: f32, pub centre: [f32; 3], pub underlay: bool, pub recv: bool, pub rig: Option<(u32, u16)>, pub flags: u32, pub fx: Option<Fx>, pub parent: Option<usize>, pub t_local: [f32; 3] }
+pub struct Node { pub chunk: usize, pub chunk_end: usize, pub runtime: bool, pub r: [[f32; 3]; 3], pub t: [f32; 3], pub draw_dist: f32, pub centre: [f32; 3], pub underlay: bool, pub recv: bool, pub rig: Option<(u32, u16)>, pub flags: u32, pub fx: Option<Fx>, pub parent: Option<usize>, pub t_local: [f32; 3], pub id: u16 }
 
 /// Per-node runtime effects applied by the generic model draw routine 0x181108 (the game's
 /// record is the converter's node record + 0x10). Flags at +0x60:
@@ -190,6 +193,9 @@ pub struct Fx { pub flags: u32, pub a: f32, pub b: f32, pub near: f32, pub far: 
 ///                  moves at runtime (identity transforms in the file). BUILDING has two
 ///                  helicopters (slot 6 tail rotor, 10 main rotor, 14 body, 16/17 searchlight),
 ///                  Stage N one; Stage L nine panel rigs.
+///                  +0x98 u16 id (0xffff none): what a POS script's commands 2 / 3 show / hide (the runtime node's
+///                  +0xA6, 0x20D908; PCSX2 Shinjuku RAM: the node of id 204 a booth's cracked glass) and a debris
+///                  model lists (POS +0x60); +0x60 & 0x800 (`flags`): such a node starts hidden (breaks::hidden).
 /// Each listed chunk starts with a 0x40-byte header (content size at +0x38) followed by
 /// its VIF streams; streams beyond that size belong to no node and are stored in world space.
 /// Verified on AIRPORT against a PCSX2 GS dump: with every chunk placed by its
@@ -264,7 +270,7 @@ fn nodes_map(s: &[u8]) -> Vec<Node> {
         let fx = (flags & 0x738 != 0).then(|| Fx { flags, a: g(b + 0x64), b: g(b + 0x68), near: g(b + 0x6c), far: g(b + 0x70),
             du: if flags & 0x400 != 0 { g(b + 0xa4) } else { 0.0 }, dv: if flags & 0x400 != 0 { g(b + 0xa8) } else { 0.0 },
             half: g(b + 0x84), low: g(b + 0x88), gone: g(b + 0x74), shift: g(b + 0x78), gain: g(b + 0x7c), radius: g(b + 0x80), x: r[0], t, flow: None });
-        Node { chunk: c0, chunk_end, runtime, r, t, draw_dist: extra[k].0, centre, underlay: underlay[k], recv: recv[k], rig: rig[k], flags, fx, parent: local[k].3, t_local: local[k].2 }
+        Node { chunk: c0, chunk_end, runtime, r, t, draw_dist: extra[k].0, centre, underlay: underlay[k], recv: recv[k], rig: rig[k], flags, fx, parent: local[k].3, t_local: local[k].2, id: u16::from_le_bytes([s[b + 0x98], s[b + 0x99]]) }
     }).collect()
 }
 
@@ -341,8 +347,8 @@ pub fn tag_maps(batches: &mut [Batch], s: &[u8]) {
 
 /// Expand batches into world space: every batch is emitted once per node that
 /// references its chunk, transformed by that node. Batches outside any listed
-/// chunk are kept as stored.
-pub fn place(batches: Vec<Batch>, nodes: &[Node]) -> Vec<Batch> {
+/// chunk are kept as stored. `named`: the node ids the arena's scripts show or hide (breaks::named).
+pub fn place(batches: Vec<Batch>, nodes: &[Node], named: &std::collections::BTreeSet<u16>) -> Vec<Batch> {
     if nodes.is_empty() { return batches; }
     let mut starts: Vec<usize> = nodes.iter().map(|n| n.chunk).filter(|&c| c != usize::MAX).collect();
     starts.sort_unstable(); starts.dedup();
@@ -368,6 +374,11 @@ pub fn place(batches: Vec<Batch>, nodes: &[Node]) -> Vec<Batch> {
             // shadow receivers keep their own glTF node (the gallery projects the fighters' shadows onto them)
             if n.recv && c.lod.is_none() && n.rig.is_none() { c.lod = Some((index(n), 0.0, n.centre)); }
             c.runtime = n.runtime;
+            // a node a script shows or hides keeps its own glTF node
+            if named.contains(&n.id) {
+                c.brk = Some(n.id);
+                if c.lod.is_none() { c.lod = Some((index(n), 0.0, n.centre)); }
+            }
             if let Some((g, slot)) = n.rig { c.rig = Some((g, slot, n.centre)); c.lod = None; c.rig_rest = Some((n.r, n.t)); }
             out.push(c);
         }
