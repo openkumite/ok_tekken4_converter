@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 25;
+pub const FORMAT: i64 = 26;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -887,6 +887,11 @@ fn front(
             out(&format!("t4/front/f{id}_{k:02}.png"), &png(p))?;
         }
     }
+    // the records scene's 13 pictures (file 528, keyed and LZSS: 0x1FB9E8's buffer 0x8C, 0x24FD10's pack), its row
+    // band 9 (0x1FB500's sprite kind 9) as t4/front/f528_09.png
+    for (k, p) in tim2::scan(&crate::movelist::decompress(&a.read_keyed(528)?)).iter().enumerate() {
+        out(&format!("t4/front/f528_{k:02}.png"), &png(p))?;
+    }
     // the title's pictures (file 1388): the logo, namco, WARNING!, the arcade prologue's text, the copyright, as masks
     let mut files = vec![];
     // (4-bit greys the game tints: written as white with their grey, doubled as the GS's 128 is 1, for alpha)
@@ -1093,6 +1098,22 @@ fn walls(a: &mut Archive) -> Result<Vec<u8>> {
 #[allow(clippy::indexing_slicing)] // tests: a failure stops them
 mod tests {
     use super::*;
+
+    /// `T4_DISC=..`: the records scene's pictures (file 528) as PCSX2's RAM held them on its page (t4eng32: 13 TIM2s at
+    /// 0x77E900, the band 9 640 x 32, its CLUT 0 black and 15 (51, 69, 70)).
+    #[test]
+    fn the_records_scene_pictures_are_read() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let pics = tim2::scan(&crate::movelist::decompress(&a.read_keyed(528)?));
+        assert_eq!(pics.len(), 13);
+        let band = &pics[9];
+        assert_eq!((band.width, band.height), (640, 32));
+        let colours: std::collections::BTreeSet<[u8; 3]> = band.rgba.chunks(4).map(|c| [c[0], c[1], c[2]]).collect();
+        assert!(colours.contains(&[0, 0, 0]) && colours.contains(&[51, 69, 70]), "{colours:?}");
+        Ok(())
+    }
 
     #[test]
     fn a_placed_glb_keeps_its_nodes_under_the_root() {
