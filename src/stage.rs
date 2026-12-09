@@ -361,7 +361,9 @@ pub fn place(batches: Vec<Batch>, nodes: &[Node], named: &std::collections::BTre
         let insts = if i == 0 { None } else { by_chunk.get(&starts[i - 1]) }
             .filter(|v| v.first().is_some_and(|n| b.off < n.chunk_end));
         let Some(insts) = insts else { out.push(b); continue };
-        for n in insts {
+        // (a node of +0x60 & 0x800 no script or debris model names: hidden at the start and never shown; PCSX2: Parking
+        // Area's column stumps 54-56, Statue's 7xx gone where ours stood)
+        for n in insts.iter().filter(|n| n.flags & 0x800 == 0 || named.contains(&n.id)) {
             let m = |v: [f32; 3]| -> [f32; 3] { [0, 1, 2].map(|j| v[0] * n.r[0][j] + v[1] * n.r[1][j] + v[2] * n.r[2][j]) };
             let mut c = b.clone();
             c.pos = b.pos.iter().map(|&p| { let w = m(p); [w[0] + n.t[0], w[1] + n.t[1], w[2] + n.t[2]] }).collect();
