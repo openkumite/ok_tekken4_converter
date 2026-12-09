@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 27, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
+The pack (format 28, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -341,6 +341,11 @@ this way: wave shapes (tex 1792/1856/1920, RGB 0) gate the scrolling caustic she
 them `ps2_alpha_only` and `ps2_dst_alpha`; the gallery renders with an alpha channel, draws masks before readers
 in node order, and resets the alpha to 1 after each frame. BEACH applies no global tint to the sand: its warm
 vertex colour (146,146,127) is what the PS2 shows (the arcade screenshot is cooler).
+
+**Batches at Z 0.** A batch whose header word 3 is 1 is drawn by the VU1 program with every vertex at Z 0: under the
+GS's ZTST GEQUAL it shows only where nothing with depth was drawn yet, and anything drawn later covers it (PCSX2 GS
+dumps: BEACH's sand and its scrolled shading, JUNGLE's 6 such textures; every other batch carries its depth). The
+export tags their materials `ps2_z0`; BEACH's shore-water plane 7.5 cm under the sand shows through it this way.
 
 **Double-sided characters.** Character materials are double-sided: some surfaces face inwards by their authored
 normals and were culled (Paul's flat-top cap was missing, leaving a dark empty rim).

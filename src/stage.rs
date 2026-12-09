@@ -53,6 +53,9 @@ pub struct Batch {
     pub scroll: bool,
     /// Placed by a node with an id (+0x98, see Node::id).
     pub brk: Option<u16>,
+    /// Header word 3 = 1: the VU1 program writes its vertices at Z 0, so it hides nothing drawn later (PCSX2 GS dumps
+    /// of BEACH and JUNGLE: every batch with it at Z 0, every other with its depth; BEACH's sand, JUNGLE's 6 textures).
+    pub z0: bool,
 }
 
 fn f(d: &[u8], o: usize) -> f32 { f32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
@@ -73,6 +76,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
         let mut env = 0u32;
         let mut scroll = false;
         let mut fog = false;
+        let mut z0 = false;
         let mut col: Vec<[u8; 4]> = Vec::new();
         let mut data: Option<(usize, usize)> = None;
         let mut consumed = o;
@@ -93,6 +97,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                     let w10 = u32::from_le_bytes(s[d + 40..d + 44].try_into().unwrap());
                     env = if w10 == 7 || w10 == 1 { w10 } else { 0 };
                     scroll = w10 == 8;
+                    z0 = u32::from_le_bytes(s[d + 12..d + 16].try_into().unwrap()) == 1;
                     col.clear();
                     data = None;
                     consumed = d + 96;
@@ -134,6 +139,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                                     rig: None,
                                     brk: None,
                                     scroll,
+                                    z0,
                                 });
                             }
                         }
