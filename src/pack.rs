@@ -42,7 +42,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 16;
+pub const FORMAT: i64 = 17;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -1054,5 +1054,36 @@ mod tests {
         let amb = l["ambient"][0].as_f64().unwrap_or(0.0);
         assert!((amb - 90.0).abs() < 0.1, "{amb}");
         assert_eq!(l["lights"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release starts_effects`: Laboratory starts its 12 steam vents (kind
+    /// 49, aimed into the room: PCSX2's 0x1B37030 list), Mall 5 of kind 50 near its floor, the other arenas nothing.
+    #[test]
+    fn laboratory_and_mall_start_effects() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        for (v, name, ..) in ARENAS {
+            let id = a.release.entry(ARENA_FILE + 4 * v);
+            let body = a.read(id)?;
+            let mut keyed = body.clone();
+            container::unkey(&mut keyed, id);
+            let secs = container::parse(&keyed, id).context("not an arena")?;
+            let e = arena::emitters(&body, &secs);
+            if v == 6 {
+                assert_eq!(e.len(), 12);
+                assert!(
+                    e.iter().all(|(p, r, k)| *k == 49
+                        && (p[0].abs() - 4960.0).abs() < 20.0
+                        && (r[1] + p[0].signum() * std::f32::consts::FRAC_PI_2).abs() < 1e-3),
+                    "{e:?}"
+                );
+            } else if v == 2 {
+                assert!(e.len() == 5 && e.iter().all(|(p, _, k)| *k == 50 && (p[1] - 200.6).abs() < 0.1), "{e:?}");
+            } else {
+                assert!(e.is_empty(), "{name}: {e:?}");
+            }
+        }
+        Ok(())
     }
 }

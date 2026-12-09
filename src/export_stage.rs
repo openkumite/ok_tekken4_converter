@@ -555,17 +555,12 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         if let (false, Some((crate::stage::Fx { flow: Some([x0, lo, hi]), .. }, _))) = (far, node_fx.get(&lod)) { flow_animation(&mut bld, ni, *x0, *lo, *hi, name); }
         bld.scene_roots.push(ni);
     }
-    // Steam vents (estimated puffs in the gallery): positions (m), euler angles, ids, and the stage's
-    // smoke material (the largest UV-scrolled additive layer) for the puff texture.
+    // The effects it starts at once (`arena::emitters`): kind, place (m), YXZ angles
     if !vents.is_empty() {
-        let smoke = groups.iter().filter(|((_, _, mat, _, _), g)| { let ex = &bld.materials[*mat]["extras"]; ex.get("ps2_scroll").is_some() && ex.get("ps2_blend").and_then(|b| b.as_str()) == Some("additive") && !g.idx.is_empty() })
-            .max_by_key(|(_, g)| g.idx.len()).map(|(k, _)| k.2);
-        if let Some(mat) = smoke {
-            let list: Vec<serde_json::Value> = vents.iter().map(|(p, r, id)| json!({"p": [p[0] * 0.001, p[1] * 0.001, p[2] * 0.001], "r": r, "id": id})).collect();
-            let mut ex = bld.scene_extras.take().unwrap_or(json!({}));
-            ex["ps2_steam"] = json!({"vents": list, "material": mat, "source": "vent placements from the POS section; puff motion estimated"});
-            bld.scene_extras = Some(ex);
-        }
+        let list: Vec<serde_json::Value> = vents.iter().map(|(p, r, kind)| json!({"kind": kind, "p": [p[0] * 0.001, p[1] * 0.001, p[2] * 0.001], "r": r})).collect();
+        let mut ex = bld.scene_extras.take().unwrap_or(json!({}));
+        ex["ps2_emitters"] = json!(list);
+        bld.scene_extras = Some(ex);
     }
     // Smoke and steam sheets (UV-scrolled additive layers, e.g. LABORATORY's light-shaft smoke):
     // drawn from both sides. Their vertical sheets are seen from inside the shafts, and culling
@@ -604,7 +599,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let _ = rig_anim;
     if heli > 0 { est.push(format!("Helicopter flight path ({heli} helicopter{})", if heli > 1 { "s" } else { "" })); }
     if flares > 0 { est.push(format!("Lamp flares ({flares}, runtime effect)")); }
-    if has("ps2_steam", "x") { est.push("Steam (vents from the POS table; motion and density estimated, tuned to an arcade screenshot)".into()); }
     if !est.is_empty() {
         let mut ex = bld.scene_extras.take().unwrap_or(json!({}));
         ex["ps2_estimates"] = json!(est);

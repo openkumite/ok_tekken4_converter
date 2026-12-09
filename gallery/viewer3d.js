@@ -134,7 +134,7 @@ export class Viewer {
     this.crowd = []; this.crowdGroup = null;
     if (this.root) this.scene.remove(this.root);
     if (this.helper) this.scene.remove(this.helper);
-    this.root = this.helper = this.mixer = this.action = this.stageMixer = null; this.clips = []; this.texAnims = []; this.scrolls = []; this.steam = null;
+    this.root = this.helper = this.mixer = this.action = this.stageMixer = null; this.clips = []; this.texAnims = []; this.scrolls = [];
   }
   async load(url, { stage = false, camera = null } = {}) {
     this.clear();
@@ -274,34 +274,6 @@ export class Viewer {
         const sc = m.userData?.ps2_scroll; if (!sc || !m.map || m.userData._scroll) continue;
         m.map = m.map.clone(); m.map.needsUpdate = true; m.userData._scroll = true; this.scrolls.push({ m, sc });
       } });
-      // Steam vents (LABORATORY): placements from the stage's POS table; the game spawns the steam
-      // at runtime, so the puffs here (speed, size, life) are an estimate using the stage's smoke texture.
-      this.steam = null;
-      const steam = gltf.scene.userData?.ps2_steam;
-      if (steam?.vents?.length) {
-        const src = await gltf.parser.getDependency('material', steam.material);
-        const map = src.map?.clone(); if (map) { map.needsUpdate = true; map.offset.set(0, 0); map.repeat.set(1, 1); }
-        const group = new THREE.Group(); group.name = 'steam';
-        const puffs = [];
-        // estimate tuned to the arcade screenshot: cold vapour that leaves the vent, sinks and pools on the floor
-        const PER = 14, LIFE = 4.5;
-        // soft round falloff: the smoke texture is tiled noise without an edge
-        const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cg = cv.getContext('2d');
-        const gr = cg.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.5, '#888'); gr.addColorStop(1, '#000');
-        cg.fillStyle = gr; cg.fillRect(0, 0, 64, 64);
-        const soft = new THREE.CanvasTexture(cv);
-        for (const v of steam.vents) {
-          const e = new THREE.Euler(v.r[0], v.r[1], v.r[2], 'YXZ');
-          const dir = new THREE.Vector3(0, 0, 1).applyEuler(e).normalize();
-          for (let i = 0; i < PER; i++) {
-            const mat = new THREE.SpriteMaterial({ map, alphaMap: soft, color: new THREE.Color(0.55, 0.6, 0.75), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
-            const sp = new THREE.Sprite(mat); group.add(sp);
-            puffs.push({ sp, p: new THREE.Vector3(...v.p), dir, t0: (i / PER) * LIFE + Math.random() * 0.1, spin: Math.random() * 6.28 });
-          }
-        }
-        this.root.add(group);
-        this.steam = { puffs, LIFE };
-      }
       // Scene animations (stage objects moved at runtime, e.g. BUILDING's helicopters): loop all clips
       for (const clip of this.clips) this.stageMixer.clipAction(clip).play();
       this.stageTime = 0;
@@ -1173,20 +1145,6 @@ export class Viewer {
     if (this.sound) this.sound.update(dt, this.camera);
     if (this.crowd?.length && this.objectsOn !== false) this.updateCrowd(dt);
     this.stageTime = (this.stageTime || 0) + dt;
-    if (this.steam) {
-      const { puffs, LIFE } = this.steam;
-      for (const q of puffs) {
-        const a = ((this.stageTime + q.t0) % LIFE) / LIFE;  // 0..1 over the puff's life
-        const out = 0.3 + 2.2 * (1 - (1 - a) * (1 - a));    // metres out of the vent, slowing down
-        q.sp.position.copy(q.p).addScaledVector(q.dir, out);
-        // sinks to the floor and spreads there (y about 0.35 m)
-        q.sp.position.y = q.p.y + (0.35 - q.p.y) * Math.min(1, a * 1.6);
-        const size = 0.5 + 4.0 * a;
-        q.sp.scale.set(size, size * (0.6 + 0.4 * (1 - a)), 1);
-        q.sp.material.rotation = q.spin + a;
-        q.sp.material.opacity = Math.sin(Math.PI * Math.min(1, a * 1.15)) * 0.38;
-      }
-    }
     if (this.nodeFx?.length) this.updateNodeFx(dt);
     for (const { m, sc } of this.scrolls || []) m.map.offset.set((this.stageTime * sc[0]) % 1, (this.stageTime * sc[1]) % 1);
     for (const a of this.texAnims || []) {
