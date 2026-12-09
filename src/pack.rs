@@ -1095,4 +1095,29 @@ mod tests {
         }
         Ok(())
     }
+
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release wall_glows`: Laboratory's wall glows (texture 1120, quads
+    /// of a part of the sprite each, joined at their edges) stay flat, as PCSX2 draws them; whole-sprite glows face the eye.
+    #[test]
+    fn laboratory_wall_glows_stay_flat() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let id = a.release.entry(ARENA_FILE + 4 * 6);
+        let body = a.read(id)?;
+        let mut keyed = body.clone();
+        container::unkey(&mut keyed, id);
+        let secs = container::parse(&keyed, id).context("not an arena")?;
+        let name = index::stage_names(&a.elf).get(6).cloned();
+        let (glb, ..) = arena::export(&body, &secs, 8, name.as_deref(), None, "lab").context("no model")?;
+        let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
+        let material = |node: &serde_json::Value| {
+            let mesh = &doc["meshes"][node["mesh"].as_u64().unwrap_or(0) as usize];
+            doc["materials"][mesh["primitives"][0]["material"].as_u64().unwrap_or(0) as usize]["name"].as_str().unwrap_or("").to_string()
+        };
+        let glows: Vec<String> = doc["nodes"].as_array().context("no nodes")?.iter().filter(|n| n["extras"]["ps2_billboard"] == true).map(material).collect();
+        assert!(glows.len() == 13 && !glows.iter().any(|m| m.starts_with("tex_1120_")), "{glows:?}");
+        Ok(())
+    }
 }
