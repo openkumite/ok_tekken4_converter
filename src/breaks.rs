@@ -109,12 +109,80 @@ pub fn breaks(body: &[u8], sections: &[crate::container::Section], mho: &[u8]) -
     out
 }
 
+/// A debris model (POS +0x60 list, 0x209B98): its id (+0x60; negative: its abs), origin (+0x30, arena space mm) and
+/// the ids of its nodes (+0x68, +0x64 of them: each the first node of that id, 0x206FE0). Records of
+/// `(0x68 + 4 n)` bytes rounded up to 16.
+pub struct Debris {
+    pub id: u32,
+    pub origin: [f32; 3],
+    pub nodes: Vec<u16>,
+}
+
+/// The arena's debris models.
+pub fn debris(body: &[u8], sections: &[crate::container::Section]) -> Vec<Debris> {
+    let mut out = vec![];
+    for p in pos(body, sections) {
+        let w = |o: usize| u32le(p, o).unwrap_or(0);
+        let f = |o: usize| f32::from_bits(w(o));
+        let mut o = w(0x64) as usize;
+        for _ in 0..w(0x60).min(256) {
+            let n = (w(o + 0x64) as usize).min(1024);
+            if o + 0x68 + 4 * n > p.len() {
+                break;
+            }
+            let nodes = (0..n).filter_map(|k| u16::try_from(w(o + 0x68 + 4 * k)).ok()).collect();
+            out.push(Debris {
+                id: (w(o + 0x60) as i32).unsigned_abs(),
+                origin: [f(o + 0x30), f(o + 0x34), f(o + 0x38)],
+                nodes,
+            });
+            o += (0x68 + 4 * n + 15) & !15;
+        }
+    }
+    out
+}
+
+/// Debris kind `k` of stage `stage` (PAL 0x323B40 + stage x 0x780 + k x 0x40, 30 a stage; 0x23F3C0 reads it, 0x239EA0
+/// moves each piece): what kind 0x23AA98 moves (+0 1) and the NTSC-U release (its table not found) give none.
+/// +8 the debris model, +0xB & 4 the pieces thrown out round a sphere, +0xC.. the scale (%), +0x12 / +0x24 the alpha
+/// and +0x16 / +0x26 the size (/128) at the start and the end, +0x1A frames bounced, +0x1C copies, +0x1E frames (+
+/// rand % (+0x2E + 1)), +0x20.. the throw-out (mm x rand), +0x23 gravity (x 0.04 mm), +0x28 speed (x 0.1 mm) +- +0x2A
+/// %/2, +0x2B / +0x2C the way out about x / y and +0x2D the spread (% of pi), +0x2F the spin (x 0.1 degree), +0x31 the
+/// sound (0x2276E0: table 0x31F288's SE id), +0x33 the bounce (%).
+// (a 0x40-byte row: every offset read is under 0x40)
+#[allow(clippy::indexing_slicing)]
+pub fn kind(elf: &[u8], rel: crate::index::Release, stage: usize, k: usize) -> Option<serde_json::Value> {
+    use crate::index::Release;
+    let (table, sounds) = match rel {
+        Release::Pal => (0x323B40, 0x31F288),
+        Release::NtscU => return None,
+    };
+    let at = |va: usize, n: usize| elf.get(va - 0x18_0080 + 0x1080..va - 0x18_0080 + 0x1080 + n);
+    let d = at(table + stage * 0x780 + k * 0x40, 0x40).filter(|_| stage < 17 && k < 30)?;
+    let h = |o: usize| i16::from_le_bytes([d[o], d[o + 1]]) as f32;
+    let b = |o: usize| d[o] as f32;
+    let c = |o: usize| d[o] as i8 as f32;
+    if u32le(d, 0)? != 0 {
+        return None;
+    }
+    let sound = at(sounds + 8 * d[0x31] as usize + 4, 2)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]) & 0xFFF)
+        .filter(|&s| s != 0 && d[0x31] < 0x17);
+    Some(serde_json::json!({
+        "model": h(8), "sphere": d[0xB] & 4 != 0, "scale": [h(0xC) * 0.01, h(0xE) * 0.01, h(0x10) * 0.01],
+        "alpha": [h(0x12) / 128.0, h(0x24) / 128.0], "size": [h(0x16) / 128.0, h(0x26) / 128.0],
+        "bounces": u16::from_le_bytes([d[0x1A], d[0x1B]]), "copies": h(0x1C), "life": [u16::from_le_bytes([d[0x1E], d[0x1F]]), d[0x2E]],
+        "off": [b(0x20), b(0x21), b(0x22)], "gravity": c(0x23) * 0.04, "speed": h(0x28) * 0.1, "speed_rand": b(0x2A) * 0.02 * h(0x28) * 0.1,
+        "dir": [c(0x2B) * 0.01 * std::f32::consts::PI, c(0x2C) * 0.01 * std::f32::consts::PI], "spread": b(0x2D) * 0.02 * std::f32::consts::PI,
+        "spin": b(0x2F) * 0.1 / 90.0 * std::f32::consts::PI, "rest": -b(0x33) * 0.01, "sound": sound,
+    }))
+}
+
 /// The node ids an arena's scripts show or hide (commands 2 / 3) and its debris models list: the nodes the engine
 /// shows and hides itself.
 pub fn named(body: &[u8], sections: &[crate::container::Section]) -> BTreeSet<u16> {
     let mut ids = BTreeSet::new();
     for p in pos(body, sections) {
-        let w = |o: usize| u32le(p, o).unwrap_or(0) as usize;
         for (id, keys) in scripts(p) {
             if !(100_000..200_000).contains(&id) {
                 ids.extend(
@@ -122,13 +190,8 @@ pub fn named(body: &[u8], sections: &[crate::container::Section]) -> BTreeSet<u1
                 );
             }
         }
-        let mut o = w(0x64);
-        for _ in 0..w(0x60).min(256) {
-            let n = w(o + 0x64).min(1024);
-            ids.extend((0..n).filter_map(|k| u16::try_from(w(o + 0x68 + 4 * k)).ok()));
-            o += 0x68 + 4 * n;
-        }
     }
+    ids.extend(debris(body, sections).into_iter().flat_map(|d| d.nodes));
     ids.remove(&0xffff);
     ids
 }
@@ -160,6 +223,11 @@ mod tests {
                 assert!(b.iter().all(|b| b.keys.len() == 4 && b.keys.first().is_some_and(|k| k == &[[0, 100]])));
                 let named = super::named(&body, &secs);
                 assert!(named.contains(&204) && named.contains(&1001), "{named:?}");
+                let d = super::debris(&body, &secs);
+                assert_eq!(
+                    d.iter().map(|d| (d.id, d.nodes.len())).collect::<Vec<_>>(),
+                    [(1, 56), (2, 24), (3, 56), (4, 48)]
+                );
             }
             if v == 7 {
                 assert_eq!(b.len(), 16);
