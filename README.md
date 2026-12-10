@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 31, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 32, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -515,7 +515,7 @@ after the 3D world by 0x1f1ef0): atlas entry 1097 (19 pictures drawn whole), nam
 0x329f30[16 * roster]); bars shrink towards the timer with a 14 px slant and an 18 px stub until 0 hp; a drop leaves the
 old fill as a ghost (15 frames, then fades over 30); round markers 23 px apart, lit 30 frames after the K.O. with a
 sin-shaped flare; timer 60 s (3600 frames) counting only in the fight phase; no entrance animation, hidden from the
-match-win pose. The converter writes `ui/glyph_pNN.png`, `ui/hud_NN.png`, `ui/plate_NN.png`, `audio/announcer/` and
+match-win pose. The converter writes `ui/glyph_pNN.png`, `ui/hud_NN.png`, `ui/plate_NN.png`, `ui/force_NN.png` (TEKKEN FORCE's HUD, entry 1101), `audio/announcer/` and
 `ui/fight.json`.
 
 **Scene camera (mode 7, arm 0x21f548, update 0x21f858).** Not keyframed: a degree-9 Bezier eye path of 10 control

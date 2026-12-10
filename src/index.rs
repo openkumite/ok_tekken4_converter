@@ -44,8 +44,8 @@ impl Release {
             // (the movies)
             (Release::Pal, 48..=75) => ntsc + 129,
             (Release::Pal, 277..=1059) => ntsc + 289,
-            // (the fight HUD's pictures and name plates: PAL's 1386 / 1387)
-            (Release::Pal, 1097 | 1098) => ntsc + 289,
+            // (the fight HUD's pictures and name plates, TEKKEN FORCE's HUD: PAL's 1386 / 1387 / 1390)
+            (Release::Pal, 1097 | 1098 | 1101) => ntsc + 289,
             _ => ntsc,
         }
     }
