@@ -1,7 +1,9 @@
 //! The CPU's data (t4core/AI.md; OpenKumite's `kumite_sim::t4::cpu` plays it) as `t4/cpu.json`, from the executable:
 //!
 //! - `params`: the difficulty's parameters, 5 levels x 8 stages x 60 i16 (PAL 0x2B3398; the 4096ths the CPU's chances
-//!   test, its waits), `demo` the attract demo's one record (0x2B5990);
+//!   test, its waits), `demo` the attract demo's one record (0x2B5990); `force` TEKKEN FORCE's own, 5 x 8 x 60 i16
+//!   (0x2B4658: its soldiers' by their level, 0x1D3CD0; its boss's by `force_levels`, 0x1C30E8), `force_levels` the
+//!   boss's level and stage by difficulty and Force stage (0x30CEA0, 0x30CEF0: 2 x 5 x 4 u32);
 //! - `reach`: each body's distance classes (0x2B5A08, 6 i16 by +0x42), `masks` the moves' reach bits by class for
 //!   the CPU's own moves and the opponent's (0x2B5C00, 2 x 6 u32);
 //! - `own`: the characters' own inputs (0x30CD50 + 16 c + 0xC: `[character, chances by level (5), the motion it
@@ -104,9 +106,16 @@ fn steps(elf: &[u8], rec: usize) -> Option<Vec<u32>> {
 /// `t4/cpu.json` from Europe's executable; None when a table is out of it (not Europe's).
 pub fn export(elf: &[u8]) -> Option<Value> {
     let row = |a: usize| (0..60).map(|i| i16_(elf, a + 2 * i)).collect::<Option<Vec<i16>>>();
-    let params = (0..5)
-        .map(|d| (0..8).map(|s| row(0x2B_3398 + 0x3C0 * d + 0x78 * s)).collect::<Option<Vec<_>>>())
-        .collect::<Option<Vec<_>>>()?;
+    let params = |a: usize| {
+        (0..5)
+            .map(|d| (0..8).map(|s| row(a + 0x3C0 * d + 0x78 * s)).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()
+    };
+    let levels = |t: usize| {
+        (0..5)
+            .map(|d| (0..4).map(|s| u32_(elf, t + 16 * d + 4 * s)).collect::<Option<Vec<u32>>>())
+            .collect::<Option<Vec<_>>>()
+    };
     let reach = (0..26)
         .map(|b| (0..6).map(|i| i16_(elf, 0x2B_5A08 + 12 * b + 2 * i)).collect::<Option<Vec<i16>>>())
         .collect::<Option<Vec<_>>>()?;
@@ -132,7 +141,7 @@ pub fn export(elf: &[u8]) -> Option<Value> {
         "sidesteps": [steps(elf, 0x30_D4A0)?, steps(elf, 0x30_D4A8)?],
     });
     Some(
-        json!({"params": params, "demo": row(0x2B_5990)?, "reach": reach, "masks": masks, "own": own, "chr": chr, "inputs": inputs}),
+        json!({"params": params(0x2B_3398)?, "demo": row(0x2B_5990)?, "force": params(0x2B_4658)?, "force_levels": [levels(0x30_CEA0)?, levels(0x30_CEF0)?], "reach": reach, "masks": masks, "own": own, "chr": chr, "inputs": inputs}),
     )
 }
 
@@ -149,6 +158,15 @@ mod tests {
         let v = super::export(&a.elf).ok_or_else(|| anyhow::anyhow!("no tables"))?;
         assert_eq!(v["params"][0][0][5], 300);
         assert_eq!(v["params"][4][7][10], 2048);
+        // (Force's first levels as passive as ARCADE's first fights, its level 3 at once: waits +0x33E 300 / 10)
+        assert_eq!((v["force"][0][0][5].as_i64(), v["force"][1][3][5].as_i64()), (Some(300), Some(10)));
+        assert_eq!(
+            v["force_levels"],
+            serde_json::json!([
+                [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [2, 2, 2, 2], [3, 3, 4, 4]],
+                [[2, 3, 3, 4], [2, 3, 4, 4], [4, 6, 7, 7], [6, 6, 7, 7], [6, 6, 7, 7]]
+            ])
+        );
         assert_eq!(v["reach"][16], serde_json::json!([1536, 1920, 2304, 3072, 1792, 0]));
         assert_eq!(v["reach"][11][0], 1920);
         let own = v["own"].as_array().map_or(0, Vec::len);
