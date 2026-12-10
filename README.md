@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 30, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 31, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -33,7 +33,7 @@ as clips `t4wall_M` on Paul's skeleton, which OpenKumite turns onto Tekken Tag's
 game (`t4/fighters/NN.glb`: the model with a clip per motion its moves play; `NN.json`: the move list's tables, the
 motions' lengths and root tracks, the COMMAND LIST rows with their demonstrations: `src/fighters.rs`). The pack's own code
 reads the disc checked (`archive.rs`); TEKKEN FORCE's four stages in their own space with their scripts, areas and points
-(`t4/force/stage_NN.glb` / `.json`: `src/force.rs`); t4conv's modules run under catch_unwind (a panic is that conversion's error).
+(`t4/force/stage_NN.glb` / `.json`) and its five soldiers (`t4/force/soldier_K.glb` / `.json` / `.channels`: `src/force.rs`); t4conv's modules run under catch_unwind (a panic is that conversion's error).
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` (t4conv's modules skipped) and `cargo test` pass.
 
 ## Usage

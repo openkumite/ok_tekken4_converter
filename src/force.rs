@@ -5,6 +5,11 @@
 //!                                scene extras `t4`, `t4_floor`, `t4_walls`, `t4_quads` as the versus arenas'
 //!                                (src/pack.rs), `fighter_light` at the player's start
 //! assets/t4/force/stage_NN.json  {"arena", "file", "areas", "points", "start", "triggers"} (below)
+//! assets/t4/force/soldier_K.glb  soldier type K (0-4): stage 12's file's part 0's part K (its model: chr.rs
+//!                                `parse_force`), its pictures part 1's part K, a clip per motion its moves play
+//! assets/t4/force/soldier_K.json its move list's tables and motions as a fighter's (src/fighters.rs; no rows): the
+//!                                list file's (arena file - 2) part 3 + K, the motions file's (- 1) part 3 + K's part 0
+//! assets/t4/force/soldier_K.channels  its motions' channels (as a fighter's)
 //! ```
 //!
 //! The script (the arena file's part 14, relocated by 0x25CAC0, read by 0x25E1D0 / 0x25F7B0; offsets from the part's
@@ -26,9 +31,8 @@ use serde_json::{Value, json};
 
 /// The Force stages' arena numbers.
 pub const STAGES: [u16; 4] = [12, 13, 14, 15];
-// shortcut: no soldiers yet: their move lists (the stage's list file, arena file - 2, parts 3-7, stored) and motions
-// (arena file - 1, parts 3-7, each a pack whose part 0 is the bank) are known, their models (arena file part 0's
-// parts, textures part 1's) are no CHRTK4; upgrade when that format is decoded.
+/// The soldier types (a spawn's type +0xC).
+pub const SOLDIERS: usize = 5;
 /// NTSC-U entry of arena 0's container (as src/pack.rs's).
 const ARENA_FILE: u16 = 995;
 
@@ -101,7 +105,8 @@ pub fn script(p: &[u8]) -> Option<(Value, Value)> {
     Some((list(u(0xC)?)?, list(u(0x10)?)?))
 }
 
-/// The four stages (`out(path, bytes)`, paths in `assets/`); the manifest's `force`: {"stages": [the stage files]}.
+/// The four stages and the soldiers (`out(path, bytes)`, paths in `assets/`); the manifest's `force`: {"stages": [the
+/// stage files], "soldiers": [the soldier files]}.
 pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, log: &dyn Fn(&str)) -> Result<Value> {
     let rel = a.release;
     let mut stages = vec![];
@@ -190,7 +195,28 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         ));
         stages.push(json!(json_file));
     }
-    Ok(json!({"stages": stages}))
+    // the soldiers: every stage's files hold the same five (stage 12's taken)
+    let id = rel.entry(ARENA_FILE + 4 * STAGES[0]);
+    let (body, lists, banks) = (a.read(id)?, a.read(id - 2)?, a.read(id - 1)?);
+    let common = crate::moves::motion_bank(a, rel.entry(crate::fighters::COMMON_BANK))?;
+    let part = |d: &[u8], k: usize| -> Result<Vec<u8>> {
+        crate::pack::parts(d)
+            .and_then(|p| p.get(k).map(|x| x.to_vec()))
+            .with_context(|| format!("file {id}'s Force data: no part {k}"))
+    };
+    let (models, pictures) = (part(&body, 0)?, part(&body, 1)?);
+    let mut soldiers = vec![];
+    for k in 0..SOLDIERS {
+        let bank = part(&part(&banks, 3 + k)?, 0)?;
+        let (glb, data, channels) =
+            crate::fighters::soldier(&part(&lists, 3 + k)?, &bank, &common, &part(&models, k)?, &part(&pictures, k)?)
+                .with_context(|| format!("soldier {k}"))?;
+        out(&format!("t4/force/soldier_{k}.glb"), &glb)?;
+        out(&format!("t4/force/soldier_{k}.channels"), &channels)?;
+        out(&format!("t4/force/soldier_{k}.json"), &serde_json::to_vec(&data)?)?;
+        soldiers.push(json!(format!("t4/force/soldier_{k}.json")));
+    }
+    Ok(json!({"stages": stages, "soldiers": soldiers}))
 }
 
 #[cfg(test)]
@@ -229,6 +255,40 @@ mod tests {
         assert_eq!((&events[4]["w"][3], &events[4]["w"][5], &events[4]["w"][6]), (&json!(0), &json!(20), &json!(60)));
         let area300 = triggers.as_array().context("triggers")?.iter().find(|t| t["area"] == 300).context("area 300")?;
         assert_eq!(area300["subs"][0]["events"].as_array().map(Vec::len), Some(26));
+        Ok(())
+    }
+
+    /// The soldiers' stored lists read back whole through the packed lists' decompressor.
+    #[test]
+    fn stored_lists() {
+        let d: Vec<u8> = (0..1000u32).map(|k| (k * 7 % 251) as u8).collect();
+        for n in [0, 1, 6, 7, 8, 14, 1000] {
+            assert_eq!(crate::movelist::decompress(&crate::movelist::stored(&d[..n])), &d[..n]);
+        }
+    }
+
+    /// `T4_DISC=… cargo test --release soldier_models`: the five soldiers' models parse, every vertex on the
+    /// fighters' bones with weights summing to 1, the first soldier's mesh 260 strips (its VIF stream's, its last tag an empty end).
+    #[test]
+    fn soldier_models() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let body = a.read(a.release.entry(ARENA_FILE + 4 * 12))?;
+        let models = crate::pack::parts(&body).and_then(|p| crate::pack::parts(p.first()?)).context("part 0")?;
+        for (k, m) in models.iter().enumerate().take(SOLDIERS) {
+            let model = crate::chr::parse_force(m).with_context(|| format!("soldier {k}"))?;
+            assert_eq!(model.bones.len(), 21);
+            for p in &model.pools {
+                for (w, i) in p.wgt.iter().zip(&p.idx) {
+                    assert!((w[0] + w[1] - 1.0).abs() < 0.01, "soldier {k}: weights {w:?}");
+                    assert!(i[0] >= 1 && i[0] <= 21 && i[1] <= 21);
+                }
+            }
+            if k == 0 {
+                assert_eq!(model.strips.len(), 260);
+            }
+        }
         Ok(())
     }
 }

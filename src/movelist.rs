@@ -28,6 +28,12 @@ pub fn decompress(d: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `d` as a stream [`decompress`] gives back whole: literals only, 7 to a flag byte 0xFF (the soldiers' lists are
+/// stored, not packed).
+pub fn stored(d: &[u8]) -> Vec<u8> {
+    d.chunks(7).flat_map(|c| std::iter::once(0xFF >> (7 - c.len())).chain(c.iter().copied())).collect()
+}
+
 /// Hand-pose event of a move: (frame, hand 0 both / 1 right / 2 left / 3 reset to L2 R1, pose, blend).
 /// Moves point (u32 at +0x24) into block 7: 8-byte commands (u16 frame, u16 cmd | 0x8000, u16 param,
 /// u16 0), list ends at frame 0; hand commands 0xad both, 0xae right, 0xaf left (param = pose << 8 |

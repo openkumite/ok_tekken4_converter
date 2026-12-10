@@ -233,3 +233,99 @@ impl Pool {
         if slot >= 1 { self.palette.get(slot as usize - 1).copied().unwrap_or(1).saturating_sub(1) } else { 0 }
     }
 }
+
+/// A TEKKEN FORCE soldier's model (the stage file's part 0, one part per soldier type; 0x25BC38 reads it): no text
+/// header; +4 the scale (percent), +0xC the end of the bone records; the records from 0x70, 32 bytes each (i32
+/// parent, f32 t x, y, z, i32 -1, 0 x 3: no rest turn), 18 bones (0 the scene's, 1 the upper body's root, 11 the
+/// lower's); then one VIF stream to the part's end: per batch an S-32, a GIF header (A+D ALPHA_1, CLAMP_1, TEX0_1) and
+/// a strip, its GIF tag then 5 qwords a vertex: (u, v, matrix a, matrix b), normal a, normal b, place a, place b (x, y, z
+/// times the weight, the weight): matrix k (VU address 1 + 7 k) is bone k + 1, the places in its frame (checked: a
+/// vertex's two places agree with every turn 0 to 0.13 mm). Given in the fighters' first 21 bones ([`FORCE_BONES`]) so
+/// their motions play on it, every soldier pivot kept.
+pub fn parse_force(s: &[u8]) -> Option<Model> {
+    if s.len() < 0x80 || u(s, 0) != 0 { return None; }
+    let end = u(s, 0xC) as usize;
+    if end != 0x70 + 18 * 32 || end > s.len() { return None; }
+    let rec = |k: usize| (u(s, 0x70 + 32 * k) as i32, [f(s, 0x74 + 32 * k), f(s, 0x78 + 32 * k), f(s, 0x7C + 32 * k)]);
+    // (the soldiers' one skeleton: [`FORCE_BONES`] names its bones)
+    const PARENTS: [i32; 18] = [-1, 0, 1, 1, 3, 4, 5, 1, 7, 8, 9, 0, 11, 12, 13, 11, 15, 16];
+    if (0..18).any(|k| rec(k).0 != PARENTS[k]) { return None; }
+    let bones: Vec<Bone> = FORCE_BONES.iter().map(|&(_, parent, place)| {
+        let t = match place {
+            // (the roots: their places from the scene's bone)
+            Some(b @ (1 | 11)) => { let (r, t) = (rec(0).1, rec(b).1); [r[0] + t[0], r[1] + t[1], r[2] + t[2]] }
+            Some(b) => rec(b).1,
+            None => [0.0; 3],
+        };
+        Bone { slot: -1, parent, t, r: [0.0; 3] }
+    }).collect();
+    let fighter_of = |m: u32| -> Option<u16> {
+        let sb = (m.checked_sub(1)? / 7 + 1) as usize;
+        FORCE_BONES.iter().position(|e| e.0 == Some(sb)).map(|k| k as u16)
+    };
+    let (mut pools, mut strips) = (Vec::new(), Vec::new());
+    let (mut tex, mut clamp) = (gs::tex0(0), 0u64);
+    for op in vif::walk(s, end, s.len()) {
+        let Op::Unpack { kind: 0x6c, num, data, .. } = op else { continue };
+        if num == 4 {
+            let r = gs::header_regs(s, data, 3);
+            if let Some(v) = r.tex0 { tex = gs::tex0(v); }
+            if let Some(v) = r.clamp { clamp = v; }
+            continue;
+        }
+        if num < 6 || (num - 1) % 5 != 0 { continue; }
+        let lo = u64::from_le_bytes(s[data..data + 8].try_into().ok()?);
+        let prim = (lo >> 47) & 0x7ff;
+        if prim & 7 != 4 { continue; }
+        let n = (num - 1) / 5;
+        let mut pool = Pool { palette: (1..=FORCE_BONES.len() as u16).collect(), ..Default::default() };
+        let mut verts = Vec::with_capacity(n);
+        for i in 0..n {
+            let v = data + 16 + 80 * i;
+            let (ma, mb) = (u(s, v + 8), u(s, v + 12));
+            let q = |o: usize| [f(s, v + o), f(s, v + o + 4), f(s, v + o + 8), f(s, v + o + 12)];
+            let (na, nb, pa, pb) = (q(16), q(32), q(48), q(64));
+            let (ba, bb) = (fighter_of(ma)?, if mb == 0 { None } else { fighter_of(mb) });
+            let wb = if bb.is_some() { pb[3] } else { 0.0 };
+            // (the place from the heavier bone: its weight divided out, then the bone's bind place added)
+            let (p, w, b) = if wb > pa[3] { (pb, wb, bb?) } else { (pa, pa[3], ba) };
+            let w = if w.abs() > 1e-6 { w } else { 1.0 };
+            let at = world(&bones, b as usize);
+            pool.pos.push([at[0] + p[0] / w, at[1] + p[1] / w, at[2] + p[2] / w]);
+            let nv = if na[..3].iter().any(|x| *x != 0.0) { na } else { nb };
+            pool.nrm.push([nv[0], nv[1], nv[2]]);
+            pool.wgt.push([pa[3], wb, 0.0, 0.0]);
+            pool.idx.push([ba + 1, bb.map_or(0, |b| b + 1), 0, 0]);
+            verts.push((f(s, v), f(s, v + 4), i as u32));
+        }
+        strips.push(Strip { pool: pools.len(), tex0: tex, clamp, blend: prim & 0x40 != 0, test: 0, spec: None, sphere: false, verts });
+        pools.push(pool);
+    }
+    let scale = Some(f(s, 4)).filter(|v| v.is_finite() && *v > 10.0 && *v < 400.0).unwrap_or(100.0);
+    (!strips.is_empty()).then_some(Model { first_attach: bones.len(), scale, bones, pools, strips })
+}
+
+/// The fighters' first 21 bones as a soldier fills them: (the soldier bone whose vertices it takes, its parent, the
+/// soldier bone whose place it takes). 0 the upper root, 1 the chest (the soldier's upper body, pivoting at the hips as
+/// the game's), 2-3 the neck and head (pivoting at the soldier's head), 4-11 the arms, 12-20 the legs (16 and 20, the
+/// toes, the soldiers lack).
+pub const FORCE_BONES: [(Option<usize>, i32, Option<usize>); 21] = [
+    (None, -1, Some(1)), (Some(1), 0, None), (None, 1, Some(2)), (Some(2), 2, None),
+    (Some(3), 1, Some(3)), (Some(4), 4, Some(4)), (Some(5), 5, Some(5)), (Some(6), 6, Some(6)),
+    (Some(7), 1, Some(7)), (Some(8), 8, Some(8)), (Some(9), 9, Some(9)), (Some(10), 10, Some(10)),
+    (Some(11), -1, Some(11)), (Some(12), 12, Some(12)), (Some(13), 13, Some(13)), (Some(14), 14, Some(14)), (None, 15, None),
+    (Some(15), 12, Some(15)), (Some(16), 17, Some(16)), (Some(17), 18, Some(17)), (None, 19, None),
+];
+
+/// Bone `k`'s bind place (no turns: the sum of its chain's places).
+fn world(bones: &[Bone], k: usize) -> [f32; 3] {
+    let mut at = [0.0f32; 3];
+    let mut b = Some(k);
+    for _ in 0..bones.len() {
+        let Some(i) = b else { break };
+        let bone = &bones[i];
+        at = [at[0] + bone.t[0], at[1] + bone.t[1], at[2] + bone.t[2]];
+        b = usize::try_from(bone.parent).ok();
+    }
+    at
+}

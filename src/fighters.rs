@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 pub(crate) const CHARACTERS: u16 = 18;
 /// A move list's file and its fighter's own motion bank and model, of slot s: + 6 s (NTSC; `Release::entry`).
 const LIST_FILE: u16 = 320;
-const COMMON_BANK: u16 = 19;
+pub(crate) const COMMON_BANK: u16 = 19;
 
 /// Writes every fighter (`out(path, bytes)`, paths in `assets/`) and gives the manifest's list: `{"id", "name",
 /// "file", "moves"}` each.
@@ -255,13 +255,72 @@ fn fighter(a: &mut Archive, s: u16, common: &[u8]) -> Result<(Vec<u8>, Value, Ve
     let tables = moves::tables(&keyed).context("not a move list")?;
     let (body, model, n, secs_range) = model_of(a, s)?;
     let physics = physics(&body, &model, n, &secs_range);
+    let (glb, motions, channels) =
+        animated(&tables, &own, common, &model, &mut |more| model_glb(&body, &model, n, &secs_range, more))?;
+    // (the COMMAND LIST page's: the command as the game draws it, 0xF0 xx its pictures, and the row's type +0x32: 0 a
+    // move, 5 a stance's follow-up, 6 a section's header shown, others not)
+    let raw = crate::pack::guarded("the command list", || crate::movelist::command_list(&keyed))?;
+    let rows: Vec<Value> = moves::command_rows(&keyed, s / 4, &own, common, &model, &|_| (1, 900))
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (icons, kind) = raw.get(i).map_or((String::new(), 0), |x| (x.1.clone(), x.2));
+            json!({"name": r.name, "command": r.command, "icons": icons, "type": kind, "demo": r.demo, "moves": r.moves.iter().map(|m| m.index).collect::<Vec<_>>()})
+        })
+        .collect();
+    Ok((
+        glb,
+        json!({"character": s / 4, "slot": s, "scale": model.scale, "moves": tables, "motions": motions, "rows": rows, "physics": physics}),
+        channels,
+    ))
+}
+
+/// A TEKKEN FORCE soldier (src/force.rs): its move list `list` (stored, not packed), its motion bank `own`, its model
+/// ([`crate::chr::parse_force`]) and its pictures' GS uploads `pictures`, as a fighter's glb, data (no rows) and
+/// channels.
+pub(crate) fn soldier(
+    list: &[u8],
+    own: &[u8],
+    common: &[u8],
+    model: &[u8],
+    pictures: &[u8],
+) -> Result<(Vec<u8>, Value, Vec<u8>)> {
+    let tables = moves::tables(&crate::movelist::stored(list)).context("not a move list")?;
+    let model =
+        crate::pack::guarded("its model", || crate::chr::parse_force(model))?.context("not a soldier's model")?;
+    let (glb, motions, channels) = animated(&tables, own, common, &model, &mut |more| {
+        let (glb, _) = crate::pack::guarded("its model", || {
+            export_chr::export(&model, pictures, "fighter", None, None, None, more)
+        })?;
+        crate::pack::atlased(&glb, false).context("its pictures")
+    })?;
+    // (its own number: the Force slots' (76-91) first, 76 / 4)
+    Ok((
+        glb,
+        json!({"name": "SOLDIER", "character": 19, "scale": model.scale, "moves": tables, "motions": motions, "rows": []}),
+        channels,
+    ))
+}
+
+/// What a model's glb takes more: the clips (`export_chr::export`'s `more`).
+type More<'a> = &'a mut dyn FnMut(&mut crate::gltf::Builder, usize);
+
+/// The glb (`glb(clips)`: the model with the clips added) of every motion word the move `tables` name, from the own
+/// bank `own` (0x4000 | k) or `common` (0x8000 | n), and the motions' data and channels.
+fn animated(
+    tables: &Value,
+    own: &[u8],
+    common: &[u8],
+    model: &crate::chr::Model,
+    glb: &mut dyn FnMut(More) -> Result<Vec<u8>>,
+) -> Result<(Vec<u8>, Value, Vec<u8>)> {
     // every motion word the moves name, each a clip of its frames
     let words: std::collections::BTreeSet<u32> = (tables.get("moves").and_then(Value::as_array).into_iter().flatten())
         .filter_map(|m| m.get(0)?.as_u64())
         .map(|w| w as u32 & 0xFFFF)
         .collect();
     let bank_of = |w: u32| -> Option<&[u8]> {
-        let bank: &[u8] = if w & 0x8000 != 0 { common } else { &own };
+        let bank: &[u8] = if w & 0x8000 != 0 { common } else { own };
         bank.get(*motion::parse_bank(bank)?.offsets.get((w & 0x3FFF) as usize)?..)
     };
     let mut motions = serde_json::Map::new();
@@ -294,27 +353,12 @@ fn fighter(a: &mut Archive, s: u16, common: &[u8]) -> Result<(Vec<u8>, Value, Ve
         clips.push((w, frames));
     }
     let bones = model.bones.clone();
-    let glb = model_glb(&body, &model, n, &secs_range, &mut |b, base| {
+    let glb = glb(&mut |b, base| {
         for (w, frames) in &clips {
             export_motion::clip(b, base, &bones, bones.len().min(21), frames, 60.0, &w.to_string());
         }
     })?;
-    // (the COMMAND LIST page's: the command as the game draws it, 0xF0 xx its pictures, and the row's type +0x32: 0 a
-    // move, 5 a stance's follow-up, 6 a section's header shown, others not)
-    let raw = crate::pack::guarded("the command list", || crate::movelist::command_list(&keyed))?;
-    let rows: Vec<Value> = moves::command_rows(&keyed, s / 4, &own, common, &model, &|_| (1, 900))
-        .into_iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let (icons, kind) = raw.get(i).map_or((String::new(), 0), |x| (x.1.clone(), x.2));
-            json!({"name": r.name, "command": r.command, "icons": icons, "type": kind, "demo": r.demo, "moves": r.moves.iter().map(|m| m.index).collect::<Vec<_>>()})
-        })
-        .collect();
-    Ok((
-        glb,
-        json!({"character": s / 4, "slot": s, "scale": model.scale, "moves": tables, "motions": motions, "rows": rows, "physics": physics}),
-        channels,
-    ))
+    Ok((glb, motions.into(), channels))
 }
 
 /// Slot `s`'s model file, its model, the model's section and the file's sections' ranges.
