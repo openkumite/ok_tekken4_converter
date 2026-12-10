@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 30;
+pub const FORMAT: i64 = 31;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -84,7 +84,7 @@ const ARENAS: [(u16, &str, std::ops::RangeInclusive<usize>, usize, bool); 12] = 
 const MUSIC_RATE: u32 = 44100;
 
 /// The parts of a pack (`u32 count`, then `(u32 offset, u32 size)` each).
-fn parts(d: &[u8]) -> Option<Vec<&[u8]>> {
+pub(crate) fn parts(d: &[u8]) -> Option<Vec<&[u8]>> {
     let n = crate::u32le(d, 0)? as usize;
     (n <= 4096).then_some(())?;
     (0..n)
