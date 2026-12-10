@@ -33,7 +33,7 @@ as clips `t4wall_M` on Paul's skeleton, which OpenKumite turns onto Tekken Tag's
 game (`t4/fighters/NN.glb`: the model with a clip per motion its moves play; `NN.json`: the move list's tables, the
 motions' lengths and root tracks, the COMMAND LIST rows with their demonstrations: `src/fighters.rs`). The pack's own code
 reads the disc checked (`archive.rs`); TEKKEN FORCE's four stages in their own space with their scripts, areas and points
-(`t4/force/stage_NN.glb` / `.json`) and its five soldiers (`t4/force/soldier_K.glb` / `.json` / `.channels`: `src/force.rs`); t4conv's modules run under catch_unwind (a panic is that conversion's error).
+(`t4/force/stage_NN.glb` / `.json`, with the doors' sound `t4/force/door_K.flac`) and its five soldiers (`t4/force/soldier_K.glb` / `.json` / `.channels`: `src/force.rs`); t4conv's modules run under catch_unwind (a panic is that conversion's error).
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` (t4conv's modules skipped) and `cargo test` pass.
 
 ## Usage
