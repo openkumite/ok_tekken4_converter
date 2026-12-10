@@ -4,7 +4,8 @@
 //! assets/t4/force/stage_NN.glb   arena NN (12-15) as t4conv draws it, in its own space (m; no Tekken Tag placing),
 //!                                scene extras `t4`, `t4_floor`, `t4_walls`, `t4_quads` as the versus arenas'
 //!                                (src/pack.rs), `fighter_light` at the player's start
-//! assets/t4/force/stage_NN.json  {"arena", "file", "areas", "points", "start", "triggers"} (below)
+//! assets/t4/force/stage_NN.json  {"arena", "file", "areas", "points", "start", "triggers", "objects"} (below; the
+//!                                objects: [`objects`], their quads in `t4_quads` / `t4_walls` placed shut)
 //! assets/t4/force/soldier_K.glb  soldier type K (0-4): stage 12's file's part 0's part K (its model: chr.rs
 //!                                `parse_force`), its pictures part 1's part K, a clip per motion its moves play
 //! assets/t4/force/soldier_K.json its move list's tables and motions as a fighter's (src/fighters.rs; no rows): the
@@ -105,6 +106,107 @@ pub fn script(p: &[u8]) -> Option<(Value, Value)> {
     Some((list(u(0xC)?)?, list(u(0x10)?)?))
 }
 
+/// The stage's moving objects (its doors): the MHO's 0x80-byte objects (+0x3C count, +0x40 offset; 0x20B660 lists
+/// those of an id), each `{"id", "at", "quads", "nodes", "open", "close", "pivot"}`; `faces` ([`walls::faces`]) get
+/// their quads placed.
+///
+/// An object (0x20A730): its place (+0, a 4 x 4 of rows: v x M), +0x40 type 9 (its walls' record at +0x44: the quads'
+/// count at +0, the quads at +0x10, in its own space: placed each frame from a copy), +0x48 i16 id (the script's events
+/// 5 / 6 name it), +0x58 the POS record whose script's command 3 lists its nodes (0x20D1A8: they move with it; -1 none).
+/// Its motions (0x201B88): stage v's list at PAL 0x2C1CF8 + 4v (0x30 bytes each to +0x10 -1: +0 the pivot, +0x10 the
+/// id, +0x14 + 4 s the motion of state s: 0 opening, 1 closing); a motion (0x311AB0 + 0x20 k: +0 the move, +0xC the turn
+/// (radians, x y z), +0x1C i16 frames; 0x201C30 takes a frame's share; 13-16 turn about the pivot, the others move in
+/// its own axes, 0x201D50). All start shut (0x20B310: state 3), their walls on (+0x5C bit 0, 0x20A730).
+fn objects(
+    mho: &[u8],
+    body: &[u8],
+    sections: &[crate::container::Section],
+    elf: &[u8],
+    rel: crate::index::Release,
+    stage: u16,
+    faces: &mut [([[f32; 3]; 4], [f32; 3])],
+) -> Vec<Value> {
+    let u = |o: usize| crate::u32le(mho, o).unwrap_or(0) as usize;
+    let at: Vec<usize> = walls::quads_at(mho).into_iter().map(|q| q.1).collect();
+    // (the ELF's data: PAL addresses)
+    let ef = |va: usize| crate::f32le(elf, va.checked_sub(0x17_F000)?);
+    let ew = |va: usize| crate::u32le(elf, va.checked_sub(0x17_F000)?);
+    let eb = |va: usize| elf.get(va.checked_sub(0x17_F000)?).copied();
+    // (the motions: PAL's table; NTSC-U's not found)
+    let list = match rel {
+        crate::index::Release::Pal => ew(0x2C_1CF8 + 4 * usize::from(stage)).map(|w| w as usize),
+        crate::index::Release::NtscU => None,
+    };
+    let motion = |k: u8| -> Value {
+        let m = 0x31_1AB0 + 0x20 * usize::from(k);
+        let f = |o: usize| ef(m + o);
+        match (k, f(0), f(4), f(8), f(0xC), f(0x10), f(0x14), ew(m + 0x1C)) {
+            (0 | 0x13, ..) => Value::Null,
+            (_, Some(x), Some(y), Some(z), Some(a), Some(b), Some(c), Some(n)) => {
+                json!({"move": [x, y, z], "turn": [a, b, c], "frames": n as u16 as i16})
+            }
+            _ => Value::Null,
+        }
+    };
+    let pos: Vec<&[u8]> = crate::breaks::pos(body, sections).collect();
+    let mut out = vec![];
+    for o in (0..u(0x3C).min(256)).map(|k| u(0x40) + 0x80 * k).filter(|&o| o + 0x80 <= mho.len() && u(o + 0x40) == 9) {
+        let m = |r: usize, c: usize| crate::f32le(mho, o + 16 * r + 4 * c).unwrap_or(0.0);
+        let place = |p: [f32; 3], w: f32| -> [f32; 3] {
+            [0, 1, 2].map(|j| p[0] * m(0, j) + p[1] * m(1, j) + p[2] * m(2, j) + w * m(3, j))
+        };
+        let id = u16le(mho, o + 0x48).unwrap_or(0) as i16;
+        let d = u(o + 0x44);
+        let quads: Vec<usize> =
+            (0..u(d).min(64)).filter_map(|q| at.iter().position(|&a| a == d + 0x10 + 0x50 * q)).collect();
+        for &q in &quads {
+            if let Some((c, n)) = faces.get_mut(q) {
+                *c = c.map(|p| place(p, 1.0));
+                *n = place(*n, 0.0);
+            }
+        }
+        // (its nodes: those its POS record's script hides, command 3)
+        let rec = u32::try_from(u(o + 0x58)).unwrap_or(u32::MAX);
+        let nodes: Vec<u32> = (pos.iter())
+            .flat_map(|p| {
+                let w = |o: usize| crate::u32le(p, o).unwrap_or(0);
+                let script = (0..w(0x50).min(4096) as usize)
+                    .map(|k| w(0x54) as usize + 0x70 * k)
+                    .find(|&r| w(r + 0x60) == rec)
+                    .map(|r| w(r + 0x64));
+                crate::breaks::scripts(p)
+                    .into_iter()
+                    .filter(move |s| Some(s.0) == script)
+                    .flat_map(|s| s.1)
+                    .flatten()
+                    .filter(|c| c[0] == 3)
+                    .map(|c| c[1])
+            })
+            .collect();
+        let ei = |va: usize| ew(va).map(|w| w as i32);
+        let entry = list.filter(|&l| l != 0).and_then(|l| {
+            (0..64)
+                .map(|k| l + 0x30 * k)
+                .take_while(|&e| ei(e + 0x10).is_some_and(|i| i != -1))
+                .find(|&e| ei(e + 0x10) == Some(i32::from(id)))
+        });
+        let pivot = entry.map(|e| [0, 4, 8].map(|k| ef(e + k).unwrap_or(0.0))).unwrap_or_default();
+        let state = |s: usize| entry.and_then(|e| eb(e + 0x14 + 4 * s)).map_or(Value::Null, motion);
+        // (a move in its own axes: the world's way, its place turning it)
+        let world = |mut v: Value| {
+            if let Some(m) = v.get_mut("move")
+                && let Ok(mv) = serde_json::from_value::<[f32; 3]>(m.clone())
+            {
+                *m = json!(place(mv, 0.0));
+            }
+            v
+        };
+        out.push(json!({"id": id, "at": place([0.0; 3], 1.0), "quads": quads, "nodes": nodes, "open": world(state(0)),
+            "close": world(state(1)), "pivot": pivot}));
+    }
+    out
+}
+
 /// The four stages and the soldiers (`out(path, bytes)`, paths in `assets/`); the manifest's `force`: {"stages": [the
 /// stage files], "soldiers": [the soldier files]}.
 pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, log: &dyn Fn(&str)) -> Result<Value> {
@@ -138,7 +240,8 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         if !floor.is_empty() {
             extras.insert("t4_floor".into(), json!(floor));
         }
-        let faces = sec(9).map(walls::faces).unwrap_or_default();
+        let mut faces = sec(9).map(walls::faces).unwrap_or_default();
+        let objects = sec(9).map(|mho| objects(mho, &body, &secs, &a.elf, rel, v, &mut faces)).unwrap_or_default();
         // (the walls standing at the floor's height (0) up to 2 m, as the versus arenas' `t4_walls`)
         let segments: Vec<Value> = (faces.iter())
             .filter(|(q, _)| {
@@ -183,15 +286,16 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         let glb = crate::pack::placed(&glb, identity, &extras).with_context(|| format!("file {id}: t4conv's glb"))?;
         let file = format!("t4/force/stage_{v:02}.glb");
         out(&file, &glb)?;
-        let doc =
-            json!({"arena": v, "file": file, "areas": areas, "points": points, "start": start, "triggers": triggers});
+        let doc = json!({"arena": v, "file": file, "areas": areas, "points": points, "start": start, "triggers": triggers,
+            "objects": objects});
         let json_file = format!("t4/force/stage_{v:02}.json");
         out(&json_file, &serde_json::to_vec(&doc)?)?;
         log(&format!(
-            "[t4] Force stage {v}: {} areas, {} points, {} wall quads",
+            "[t4] Force stage {v}: {} areas, {} points, {} wall quads, {} objects",
             areas.len(),
             points.len(),
-            quads.len()
+            quads.len(),
+            objects.len()
         ));
         stages.push(json!(json_file));
     }
@@ -255,6 +359,47 @@ mod tests {
         assert_eq!((&events[4]["w"][3], &events[4]["w"][5], &events[4]["w"][6]), (&json!(0), &json!(20), &json!(60)));
         let area300 = triggers.as_array().context("triggers")?.iter().find(|t| t["area"] == 300).context("area 300")?;
         assert_eq!(area300["subs"][0]["events"].as_array().map(Vec::len), Some(26));
+        Ok(())
+    }
+
+    /// `T4_DISC=… cargo test --release stage_doors`: stage 1's five doors and stage 3's two (PAL ELF tables, job
+    /// t4force2): door 101 shut at (24 455, 0, 19 185) with its nodes 101 and 111, rising 6 m in 60 frames to open and
+    /// its two quads placed there (they were left about the arena's origin); stage 3's door 100 turning a quarter about
+    /// (1 700, 0, -50 000).
+    #[test]
+    fn stage_doors() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        type Faces = Vec<([[f32; 3]; 4], [f32; 3])>;
+        let mut get = |v: u16| -> Result<(Vec<Value>, Faces)> {
+            let id = a.release.entry(ARENA_FILE + 4 * v);
+            let body = a.read(id)?;
+            let mut keyed = body.clone();
+            container::unkey(&mut keyed, id);
+            let secs = container::parse(&keyed, id).context("not an arena")?;
+            let s = secs.get(9).context("no MHO")?;
+            let mho = body.get(s.offset as usize..s.offset as usize + s.size as usize).context("outside")?;
+            let mut faces = walls::faces(mho);
+            Ok((objects(mho, &body, &secs, &a.elf, a.release, v, &mut faces), faces))
+        };
+        let (doors, faces) = get(12)?;
+        assert_eq!(doors.iter().map(|d| d["id"].as_i64().unwrap_or(0)).collect::<Vec<_>>(), [101, 102, 103, 104, 105]);
+        let d = &doors[0];
+        assert_eq!(
+            (&d["nodes"], &d["open"]["move"], &d["open"]["frames"], &d["close"]["move"]),
+            (&json!([101, 111]), &json!([0.0, 6000.0, 0.0]), &json!(60), &json!([0.0, -6000.0, 0.0]))
+        );
+        assert_eq!(d["quads"].as_array().map(Vec::len), Some(2));
+        for q in d["quads"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+            let c = faces[q as usize].0;
+            assert!(c.iter().all(|p| (p[0] - 24_454.6).abs() < 200.0 && (p[2] - 19_184.6).abs() < 3000.0), "{c:?}");
+        }
+        let (doors, _) = get(14)?;
+        assert_eq!(
+            (&doors[0]["id"], &doors[0]["open"]["turn"][1], &doors[0]["pivot"]),
+            (&json!(100), &json!(-std::f32::consts::FRAC_PI_2), &json!([1700.0, 0.0, -50000.0]))
+        );
         Ok(())
     }
 

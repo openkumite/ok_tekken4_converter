@@ -31,7 +31,7 @@ pub struct Break {
 }
 
 /// A POS section's scripts: id and keys.
-fn scripts(p: &[u8]) -> Vec<(u32, Vec<Vec<[u32; 2]>>)> {
+pub(crate) fn scripts(p: &[u8]) -> Vec<(u32, Vec<Vec<[u32; 2]>>)> {
     let u = |o: usize| u32le(p, o).unwrap_or(0) as usize;
     let mut out = vec![];
     let mut s = u(0x5C);
@@ -52,7 +52,7 @@ fn scripts(p: &[u8]) -> Vec<(u32, Vec<Vec<[u32; 2]>>)> {
 }
 
 /// The arena's POS sections.
-fn pos<'a>(body: &'a [u8], sections: &[crate::container::Section]) -> impl Iterator<Item = &'a [u8]> {
+pub(crate) fn pos<'a>(body: &'a [u8], sections: &[crate::container::Section]) -> impl Iterator<Item = &'a [u8]> {
     sections
         .iter()
         .filter_map(|s| body.get(s.offset as usize..(s.offset as usize).checked_add(s.size as usize)?))
