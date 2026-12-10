@@ -446,9 +446,10 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         let ix = bld.indices(&g.idx);
         let mut prim = json!({"attributes": {"POSITION": p, "NORMAL": n, "TEXCOORD_0": uv, "COLOR_0": c}, "indices": ix, "material": mat});
         // (a mask and the passes reading the frame's alpha it wrote: the GS draws them in the batches' order, Beach's sea
-        // between its masks' two passes, PCSX2 GS dump t4fx16)
+        // between its masks' two passes, PCSX2 GS dump t4fx16; the batches at Z 0 too: Underground's stands over its far
+        // city, GS dump t4fx23)
         let ex = &bld.materials[mat]["extras"];
-        if let (true, Some(first)) = (ex["ps2_alpha_only"] == true || ex["ps2_dst_alpha"] == true, g.first) {
+        if let (true, Some(first)) = (ex["ps2_alpha_only"] == true || ex["ps2_dst_alpha"] == true || ex["ps2_z0"] == true, g.first) {
             prim["extras"] = json!({"ps2_order": first});
         }
         prims.entry((under, if far { u32::MAX } else { lod }, far)).or_default().push(prim);
