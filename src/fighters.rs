@@ -21,7 +21,7 @@
 //!                             "self" / "opp"]]} (commands 0xb9-0xbc, fighter_snd.rs), "lines": {"2" / "3" / "4":
 //!                             [[path, volume] or null]} (its EE voice bank's lines), "cameras": its intro /
 //!                             win-pose cameras (flyby.rs `decode_bank`; null without), "costumes": the select
-//!                             screen's (index::costumes): [{"slot", "state": open / unlock / never, "file": its glb
+//!                             screen's (index::costumes): [{"slot", "roster", "state": open / unlock / never, "file": its glb
 //!                             (the first the fighter's own; null for never), "scale"}]}
 //! assets/t4/fighters/NN.channels  every motion's frames, each its 69 channels (i16 LE), as `motion::sample` gives
 //!                             them (the rules' own pose: `export_motion::locals`)
@@ -35,8 +35,8 @@ use crate::{container, export_chr, export_motion, index, motion, moves};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-/// The characters (slot 4 c, its first costume: the slot table's ids 0-17 at slots 0-68, PAL).
-pub(crate) const CHARACTERS: u16 = 18;
+/// The characters (slot 4 c, its first costume: the slot table's ids 0-18 at slots 0-72, PAL; 18 Combot).
+pub(crate) const CHARACTERS: u16 = 19;
 /// A move list's file and its fighter's own motion bank and model, of slot s: + 6 s (NTSC; `Release::entry`).
 const LIST_FILE: u16 = 320;
 pub(crate) const COMMON_BANK: u16 = 19;
@@ -104,7 +104,9 @@ pub fn export(
                     (Some(f), Some(json!(scale)), Some(physics))
                 }
             };
-            outfits.push(json!({"slot": slot, "state": state, "file": file, "scale": scale, "physics": physics}));
+            // (its roster index: the name plate of a costume that is another character, Miharu, Eddy, Panda, Lee)
+            let roster = slots.get(usize::from(slot)).map(|r| r.0);
+            outfits.push(json!({"slot": slot, "roster": roster, "state": state, "file": file, "scale": scale, "physics": physics}));
         }
         if let Some(d) = data.as_object_mut() {
             d.insert("costumes".into(), outfits.into());
