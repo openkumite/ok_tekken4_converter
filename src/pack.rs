@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 31;
+pub const FORMAT: i64 = 32;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -101,9 +101,10 @@ pub(crate) fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T> {
         .map_err(|_| anyhow!("{what}: the data is not as t4conv reads it"))
 }
 
-/// The fight HUD's pictures (fight_ui: entry 1097's 19, drawn whole by 0x1F1628; entry 1098's name plates) as
-/// `t4/ui/hud_NN.png` / `plate_NN.png`, and `t4/ui/hud.json`: {"atlas": [{"file", "size"} or null], "plates": the
-/// same, "plate_of_roster": a roster index's plate (0x329F30)}.
+/// The fight HUD's pictures (fight_ui: entry 1097's 19, drawn whole by 0x1F1628; entry 1098's name plates; entry
+/// 1101's TEKKEN FORCE HUD: its bars, frame, lives, digits, SCORE and CHAIN) as `t4/ui/hud_NN.png` / `plate_NN.png` /
+/// `force_NN.png`, and `t4/ui/hud.json`: {"atlas": [{"file", "size"} or null], "plates" and "force": the same,
+/// "plate_of_roster": a roster index's plate (0x329F30)}.
 fn hud(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {
     let rel = a.release;
     let mut entry = |n: u16| -> Result<Vec<u8>> {
@@ -114,16 +115,20 @@ fn hud(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>) -> Resul
         }
         Ok(d)
     };
-    let (atlas, plates) = (entry(1097)?, entry(1098)?);
+    let (atlas, plates, force) = (entry(1097)?, entry(1098)?, entry(1101)?);
     let mut doc = serde_json::Map::new();
-    for (name, bank) in [("hud", &atlas), ("plate", &plates)] {
+    for (name, bank) in [("hud", &atlas), ("plate", &plates), ("force", &force)] {
         let pics = guarded("the HUD's pictures", || crate::fight_ui::pictures(bank))?;
         let mut list = vec![];
         for (k, (w, h, it, img, clut)) in pics.into_iter().enumerate() {
-            let Some(px) = guarded("a HUD picture", || crate::fight_ui::rgba(w, h, it, &img, &clut))? else {
+            let Some(mut px) = guarded("a HUD picture", || crate::fight_ui::rgba(w, h, it, &img, &clut))? else {
                 list.push(Value::Null);
                 continue;
             };
+            // (TEKKEN FORCE's pictures: the GS's alpha, 0x80 = opaque)
+            if name == "force" {
+                px.iter_mut().skip(3).step_by(4).for_each(|a| *a = a.saturating_mul(2));
+            }
             let file = format!("t4/ui/{name}_{k:02}.png");
             let mut png = Vec::new();
             let mut enc = png::Encoder::new(&mut png, w as u32, h as u32);
@@ -133,7 +138,15 @@ fn hud(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>) -> Resul
             out(&file, &png)?;
             list.push(json!({"file": file, "size": [w, h]}));
         }
-        doc.insert(if name == "hud" { "atlas".into() } else { "plates".into() }, list.into());
+        doc.insert(
+            match name {
+                "hud" => "atlas",
+                "plate" => "plates",
+                _ => "force",
+            }
+            .into(),
+            list.into(),
+        );
     }
     // (0x24F0C0: plate = 0x329F30[16 * roster], NTSC; the executable's file offset is its address - 0x17F000)
     let table = rel.va(0x329F30).checked_sub(0x17F000);
