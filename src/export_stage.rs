@@ -173,6 +173,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     // runtime object parts: lod id -> (pivot mm, bbox min, bbox max relative to the pivot)
     let mut rig_parts: BTreeMap<u32, ([f32; 3], [f32; 3], [f32; 3])> = BTreeMap::new();
     let mut overlay_mats: std::collections::HashMap<(usize, &'static str), usize> = Default::default();
+    let mut env_scaled: std::collections::HashMap<(usize, u32), usize> = Default::default();
     let mut tris = 0;
     // Multi-pass rendering: the PS2 draws lightmap / reflection / glow passes as
     // extra batches over identical triangles (blended with ALPHA_1). Repeats become
@@ -248,6 +249,13 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         if b.env != 0 {
             let key = (mp.material, if b.env == 7 { "env7" } else { "env1" });
             mp.material = *overlay_mats.entry(key).or_insert_with(|| bld.env_material(mp.material, [su, sv, ou, ov], b.env));
+            // (the VU1 program reflects about the node's turn x the normal, not normalised (0x780 / 0xA00: R = 2 (w.n) n - w),
+            // so a scaled node bends R by its scale squared: Jungle's water tiles, 2/3, a PCSX2 GS dump's UVs)
+            let scale = b.nrm.first().map_or(1.0, |n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt());
+            if (scale - 1.0).abs() > 1e-3 {
+                let s = (scale * 1e4).round() / 1e4;
+                mp.material = *env_scaled.entry((mp.material, s.to_bits())).or_insert_with(|| bld.tagged_material(mp.material, "ps2_envscale", json!(s)));
+            }
         }
         // PS2 blend equation of this batch (ALPHA_1: (A - B) * C + D)
         let (aa, bb, dd) = (b.alpha & 3, (b.alpha >> 2) & 3, (b.alpha >> 6) & 3);

@@ -245,6 +245,10 @@ z -31, -28 m) as 20 columns x 24 rows, column i row j showing tile (i mod 2, j m
 -12..48 m and drawn only where x > 6.8 m or right of the shore line at its z (PAL 0x3224F0): `stage::retile_sand`.
 A set of type 3 (301010101 on BEACH and JUNGLE: the water's env ring, node 99) is one copy kept at the eye's x and z
 (PCSX2 RAM, states of both); its node carries `ps2_eye` and OpenKumite moves it so.
+Reflection maps (modes 1 and 7) are made by VU1 (0x780 / 0xA00) about the normal turned by its node's matrix and not
+normalised (R = 2 (w.n) n - w): a scaled node bends R by its scale squared. Such a batch's material carries the node's
+scale as `extras.ps2_envscale` (JUNGLE's water tiles 2/3: a PCSX2 GS dump's surface UVs within 0.001 of it, 0.018 with
+unit normals).
 GS multiply passes (Cd * As) brighten where texel alpha exceeds 0x80 (JUNGLE's sunlit ground patches and caustics:
 palette alpha up to 0xff). Those layers carry the raw GS alpha (PNG 128 = 1.0) with `extras.ps2_alpha_raw`, and the
 gallery blends Cd * f as Cd * max(f - 1, 0) + Cd * min(f, 1). AIRPORT against its capture: unchanged (mean diff

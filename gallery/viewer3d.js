@@ -30,7 +30,7 @@ export function applyPs2Env(m) {
       .replace('#include <common>', '#include <common>\nvarying vec2 vPs2Uv; uniform vec4 envXform;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         { vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
-          vec3 r = reflect(normalize((wp - cameraPosition) * vec3(1.0, ${m.userData.ps2_envmode === 1 ? '3.0' : '1.0'}, 1.0)), normalize(mat3(modelMatrix) * normal));
+          vec3 r = reflect(normalize((wp - cameraPosition) * vec3(1.0, ${m.userData.ps2_envmode === 1 ? '3.0' : '1.0'}, 1.0)), normalize(mat3(modelMatrix) * normal) * ${(m.userData.ps2_envscale || 1).toFixed(4)});
           vPs2Uv = ${formula} * envXform.xy + envXform.zw; }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vPs2Uv;')
@@ -38,7 +38,7 @@ export function applyPs2Env(m) {
         vec4 sampledDiffuseColor = texture2D(map, vPs2Uv);
         diffuseColor *= sampledDiffuseColor;`);
   };
-  m.customProgramCacheKey = () => 'ps2env' + (m.userData.ps2_envmode || 7);
+  m.customProgramCacheKey = () => 'ps2env' + (m.userData.ps2_envmode || 7) + '_' + (m.userData.ps2_envscale || 1);
   m.needsUpdate = true;
 }
 
