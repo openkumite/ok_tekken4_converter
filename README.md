@@ -214,6 +214,9 @@ and the range is a guess. The gallery clears to that colour and fogs only the fo
 Stages are single-sided: the VU1 microcode culls back faces, with facing given by the authored vertex normals. In
 the AIRPORT GS dump, ADC (culled) flags of all 1515 matched triangles agree with normal-oriented facing; the raw
 strip winding disagrees for 20%.
+Batches whose header word 7 (qword 1's w) is 1 are not culled (VU1 0x7A seeds the facing test with it, and the
+edge cross product's flags never equal an odd value) and get a double-sided material copy: UNDERGROUND's crowd rows,
+whose normals face out of the ring, as PCSX2 shows them.
 **Sub-maps.** A stage section starts with a u32 count and (offset, size) pairs of up to three MAPTK4 sub-maps,
 each with its own header and node table (offsets relative to its entry minus 0x20). AIRPORT uses one; SHINJUKU's
 street and JUNGLE's scenery live in the second and third.

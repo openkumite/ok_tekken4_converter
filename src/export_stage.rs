@@ -327,6 +327,9 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 *overlay_mats.entry((material, "dst_alpha")).or_insert_with(|| bld.tagged_material(material, "ps2_dst_alpha", json!(true)))
             } else { material };
             let material = if b.z0 { *overlay_mats.entry((material, "z0")).or_insert_with(|| bld.tagged_material(material, "ps2_z0", json!(true))) } else { material };
+            let material = if b.both {
+                *overlay_mats.entry((material, "both")).or_insert_with(|| { let mut m = bld.materials[material].clone(); m["doubleSided"] = json!(true); bld.materials.push(m); bld.materials.len() - 1 })
+            } else { material };
             let dst_masked = uses_ad && b.blend && alpha_masks.contains(&key);
             let lod_id = match (b.rig, b.lod) {
                 (Some((g, slot, _)), _) => { let id = RIG | (g << 8) | slot as u32; if let Some(f) = b.fx { node_fx.insert(id, f); } id }
