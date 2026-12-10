@@ -56,6 +56,9 @@ pub struct Batch {
     /// Header word 3 = 1: the VU1 program writes its vertices at Z 0, so it hides nothing drawn later (PCSX2 GS dumps
     /// of BEACH and JUNGLE: every batch with it at Z 0, every other with its depth; BEACH's sand, JUNGLE's 6 textures).
     pub z0: bool,
+    /// Header word 7 = 1: drawn from both sides (VU1 0x7A: it seeds the strip's facing test, vi14, which the edge
+    /// cross product's flags then never equal; Underground's crowd rows, whose normals face out of the ring: PCSX2).
+    pub both: bool,
 }
 
 fn f(d: &[u8], o: usize) -> f32 { f32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
@@ -77,6 +80,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
         let mut scroll = false;
         let mut fog = false;
         let mut z0 = false;
+        let mut both = false;
         let mut col: Vec<[u8; 4]> = Vec::new();
         let mut data: Option<(usize, usize)> = None;
         let mut consumed = o;
@@ -98,6 +102,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                     env = if w10 == 7 || w10 == 1 { w10 } else { 0 };
                     scroll = w10 == 8;
                     z0 = u32::from_le_bytes(s[d + 12..d + 16].try_into().unwrap()) == 1;
+                    both = u32::from_le_bytes(s[d + 28..d + 32].try_into().unwrap()) == 1;
                     col.clear();
                     data = None;
                     consumed = d + 96;
@@ -140,6 +145,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                                     brk: None,
                                     scroll,
                                     z0,
+                                    both,
                                 });
                             }
                         }

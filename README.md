@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 32, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 33, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -214,6 +214,9 @@ and the range is a guess. The gallery clears to that colour and fogs only the fo
 Stages are single-sided: the VU1 microcode culls back faces, with facing given by the authored vertex normals. In
 the AIRPORT GS dump, ADC (culled) flags of all 1515 matched triangles agree with normal-oriented facing; the raw
 strip winding disagrees for 20%.
+Batches whose header word 7 (qword 1's w) is 1 are not culled (VU1 0x7A seeds the facing test with it, and the
+edge cross product's flags never equal an odd value) and get a double-sided material copy: UNDERGROUND's crowd rows,
+whose normals face out of the ring, as PCSX2 shows them.
 **Sub-maps.** A stage section starts with a u32 count and (offset, size) pairs of up to three MAPTK4 sub-maps,
 each with its own header and node table (offsets relative to its entry minus 0x20). AIRPORT uses one; SHINJUKU's
 street and JUNGLE's scenery live in the second and third.
@@ -245,6 +248,10 @@ z -31, -28 m) as 20 columns x 24 rows, column i row j showing tile (i mod 2, j m
 -12..48 m and drawn only where x > 6.8 m or right of the shore line at its z (PAL 0x3224F0): `stage::retile_sand`.
 A set of type 3 (301010101 on BEACH and JUNGLE: the water's env ring, node 99) is one copy kept at the eye's x and z
 (PCSX2 RAM, states of both); its node carries `ps2_eye` and OpenKumite moves it so.
+Reflection maps (modes 1 and 7) are made by VU1 (0x780 / 0xA00) about the normal turned by its node's matrix and not
+normalised (R = 2 (w.n) n - w): a scaled node bends R by its scale squared. Such a batch's material carries the node's
+scale as `extras.ps2_envscale` (JUNGLE's water tiles 2/3: a PCSX2 GS dump's surface UVs within 0.001 of it, 0.018 with
+unit normals).
 GS multiply passes (Cd * As) brighten where texel alpha exceeds 0x80 (JUNGLE's sunlit ground patches and caustics:
 palette alpha up to 0xff). Those layers carry the raw GS alpha (PNG 128 = 1.0) with `extras.ps2_alpha_raw`, and the
 gallery blends Cd * f as Cd * max(f - 1, 0) + Cd * min(f, 1). AIRPORT against its capture: unchanged (mean diff
