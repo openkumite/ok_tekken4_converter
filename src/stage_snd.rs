@@ -63,7 +63,7 @@ fn role(stage: usize, id: u16) -> Option<Value> {
 }
 
 /// One clip: (pcm, loop start sample) decoded the way the SPU plays it.
-fn clip(bank: &[u8], off: usize) -> Option<(Vec<i16>, Option<usize>)> {
+pub(crate) fn clip(bank: &[u8], off: usize) -> Option<(Vec<i16>, Option<usize>)> {
     let n = bank.len() / 16;
     let mut f = off / 16;
     let mut ls = f;
