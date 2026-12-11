@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 38, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 39, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -193,6 +193,9 @@ they look as before (the PCSX2 captures draw the same glows with the same colour
 their flares from game code at runtime (not in the stage file; the fight-camera captures contain no runtime
 flares): the export adds ESTIMATED flares using the stage's own glow sprite, one 0.3 m above each lamp bowl
 (clusters of the lamp-head texture, `LAMP_TEXTURES` in main.rs).
+Nodes of flag 0x2000 (+0x60) are turned about y to face the eye every frame by the game (0x180EF0; JUNGLE's foliage,
+SHINJUKU's signs, TEKKEN FORCE stage 2's trees): their batches are written in the node's own frame, the glTF node at
+its place marked `extras.ps2_billboard` (format 39); the glow estimate above skips them.
 LABORATORY's centre floor (a 4 x 3 m quad centred on the origin) was dropped by the billboard-prototype rule
 (single quads centred on the origin); horizontal quads are now kept, which closes the hole under the fighters.
 Billboards are limited to square glow textures, so light strips (64x16) stay flat. UV-scrolled additive layers
