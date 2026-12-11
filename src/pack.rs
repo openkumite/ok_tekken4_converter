@@ -9,7 +9,7 @@
 //!                                Tekken Tag's is (the fighters' midpoint at the origin on the floor, P1 towards -x);
 //!                                scene extras: `t4`, `walls` / `camera_walls` (walls.rs), `t4_floor`, `t4_walls`,
 //!                                `t4_quads` (the walls' quads for Tekken 4's rules), `fighter_light`, `ps2_mist`
-//!                                (Laboratory's floor mist: effects.rs `mist`)
+//!                                (Laboratory's floor mist: effects.rs `mist`), `ps2_fog` (stage_light.rs `fog`)
 //! assets/t4/flyby_NN.json       its fly-through (flyby.rs: section 12, the records screen's background), keys in
 //!                                Tekken Tag's place; the manifest entry's `flyby`
 //! assets/t4/sound/stage_NN_ID.flac  its ambient sounds (stage_snd.rs; their roles in the manifest)
@@ -668,6 +668,9 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         });
         if let Some(l) = &light {
             extras.insert("fighter_light".into(), l.clone());
+        }
+        if let Some(f) = stage_light::fog(&a.elf, *v as usize, rel) {
+            extras.insert("ps2_fog".into(), f);
         }
         if let Some(m) = (a.release == index::Release::Pal).then(|| crate::effects::mist(&a.elf, *v)).flatten() {
             extras.insert("ps2_mist".into(), m);

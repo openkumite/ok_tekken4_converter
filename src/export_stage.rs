@@ -186,8 +186,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut tri_rank: std::collections::HashMap<[[i32; 3]; 3], usize> = std::collections::HashMap::new();
     let mut dropped = 0usize;
     let mut sprites = 0usize;
-    let mut backdrop = [0f32; 4];
-    let any_fog = batches.iter().any(|b| b.fog);
     // the corners of the single additive quads (the light glows below), by how many quads hold each
     let corner = |p: [f32; 3]| p.map(|x| (x / 5.0).round() as i32);
     let mut quad_corners: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
@@ -224,16 +222,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         if b.fog {
             let key = (mp.material, "fog");
             mp.material = *overlay_mats.entry(key).or_insert_with(|| bld.tagged_material(mp.material, "ps2_fog", json!(true)));
-        }
-        if !b.fog && !b.blend && b.env == 0 {
-            // background estimate: unfogged opaque backdrop far from the arena
-            let r = b.pos.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0f32, f32::max);
-            if r > 40_000.0 {
-                let a = mats.avg(b.tex0, materials::clamp(b.clamp));
-                let vc = b.col.iter().fold([0f32; 3], |s, c| [s[0] + c[0] as f32, s[1] + c[1] as f32, s[2] + c[2] as f32]).map(|x| x / (128.0 * b.col.len().max(1) as f32));
-                for k in 0..3 { backdrop[k] += a[k] * vc[k].min(2.0) * b.pos.len() as f32; }
-                backdrop[3] += b.pos.len() as f32;
-            }
         }
         // UV-scrolled layers (water): estimated speed, 0.15 repeat tiles per second along U
         if b.scroll && b.env == 0 {
@@ -418,13 +406,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let animated = mats.animate(&mut bld, &seqs, 30.0);
     if animated > 0 { eprintln!("{name}: {animated} animated texture(s) from {} frame sequence(s)", seqs.len()); }
 
-    // Fog stages: the game blends fogged batches to FOGCOL and clears to it. FOGCOL is set
-    // by game code (not in the file), so it is estimated from the unfogged backdrop
-    // (mean of texture x vertex colour of batches beyond 40 m); range is a guess.
-    if any_fog && backdrop[3] > 0.0 {
-        let c = [0, 1, 2].map(|k| (backdrop[k] / backdrop[3]).clamp(0.0, 1.0));
-        bld.scene_extras = Some(json!({"ps2_fog": {"color": c, "near": 15.0, "far": 90.0, "source": "estimated from backdrop"}}));
-    }
     let scale = 0.001f32;
     let (mut verts, mut nmats) = (0, 0);
     // key: (draw-distance node or u32::MAX, is_sky) -> primitives
@@ -632,8 +613,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     }
     // What on this stage is estimated rather than read from the game data (shown in the gallery)
     let mut est: Vec<String> = Vec::new();
-    let has = |k: &str, v: &str| bld.scene_extras.as_ref().and_then(|e| e.get(k)).is_some() && !v.is_empty();
-    if has("ps2_fog", "x") { est.push("Fog colour and range (FOGCOL is set by game code)".into()); }
     if bld.materials.iter().any(|m| m["extras"].get("ps2_scroll").is_some()) { est.push("Scroll speed of scrolled layers outside effect nodes (0.15 tiles/s); effect nodes use the speeds stored in the stage".into()); }
     if animated > 0 { est.push("Texture animation rate (30 fps)".into()); }
     let _ = rig_anim;

@@ -33,6 +33,20 @@ pub fn darkness(elf: &[u8], v: usize, rel: crate::index::Release) -> Option<f32>
     elf.get(o..o + 2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 128.0)
 }
 
+/// A stage's fog (0x2534D0, per frame from 0x196940): record `v` of PAL 0x2D9940 (0x18 bytes): s16 FOGCOL r, g, b;
+/// +8 near, +0x10 far (s32, cm); the fog coefficient 255 - s16 +0xC at near and 255 - s16 +0x14 at far, a line in
+/// the depth (gp-0x571C slope, gp-0x5718 at 0) for the VU1's fogged batches; the GS clears to black, not FOGCOL
+/// (GS dumps of Jungle and Underground). `color` 0..1, `near` / `far` m, `at_near` / `at_far` 0..255 (255 none).
+/// shortcut: PAL only (no USA executable to find the table in), None elsewhere.
+pub fn fog(elf: &[u8], v: usize, rel: crate::index::Release) -> Option<Value> {
+    if rel != crate::index::Release::Pal { return None; }
+    let r = elf.get(0x2D9940 - 0x17F000 + 0x18 * v..)?.get(..0x18)?;
+    let h = |o: usize| i16::from_le_bytes([r[o], r[o + 1]]);
+    let w = |o: usize| i32::from_le_bytes([r[o], r[o + 1], r[o + 2], r[o + 3]]);
+    Some(json!({"color": ([0, 2, 4].map(|o| f32::from(h(o)) / 255.0)), "near": w(8) as f32 / 100.0, "far": w(0x10) as f32 / 100.0,
+        "at_near": 255 - h(0xC), "at_far": 255 - h(0x14)}))
+}
+
 pub fn decode(sec: &[u8], darkness: Option<f32>, shore: Option<Value>) -> Option<Value> {
     if sec.len() < 0x4c || u32_(sec, 0x34) != 13 || u32_(sec, 0x40) != 14 { return None; }
     let (n, off, na, offa) = (u32_(sec, 0x38) as usize, u32_(sec, 0x3c) as usize, u32_(sec, 0x44) as usize, u32_(sec, 0x48) as usize);

@@ -208,9 +208,9 @@ sheets use the stage's own fades (invisible within 6 m of the camera, full beyon
 Overlay passes weight by the real texel alpha: when the base material is opaque or cut-out its shared texture has
 the alpha replaced, so additive / alpha / multiply passes get a copy with the real alpha (BEACH's palm shadows,
 Cd x As, did nothing and their additive partner drew white streaks).
-Fog stages (PRIM.FGE set, e.g. JUNGLE): materials carry `extras.ps2_fog`, and the scene carries an estimated
-`extras.ps2_fog` colour and range. FOGCOL is set by game code, so the colour is estimated from the unfogged backdrop
-and the range is a guess. The gallery clears to that colour and fogs only the fogged materials.
+Fog stages (PRIM.FGE set, e.g. JUNGLE): materials carry `extras.ps2_fog`; the pack's scene carries the stage's
+`extras.ps2_fog` from the executable's fog table (`stage_light::fog`, PAL 0x2D9940: FOGCOL, near / far and the
+coefficient at each). The gallery has no table: it draws no fog.
 Stages are single-sided: the VU1 microcode culls back faces, with facing given by the authored vertex normals. In
 the AIRPORT GS dump, ADC (culled) flags of all 1515 matched triangles agree with normal-oriented facing; the raw
 strip winding disagrees for 20%.
