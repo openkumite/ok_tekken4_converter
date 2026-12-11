@@ -121,7 +121,8 @@ pub struct Stats { pub batches: usize, pub verts: usize, pub tris: usize, pub ma
 /// on this stage (measured from a PCSX2 capture); those layers get a flat colour.
 /// `focus`: fight-area centre (metres), the point runtime objects (helicopters) circle and light.
 /// `lamps`: lamp-head texture addresses that get estimated flare billboards (see main.rs).
-pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>) -> (Vec<u8>, Stats) {
+/// `streams`: the textures the game streams pictures of a bank's sub-bank into (`arena::STREAMS`).
+pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], streams: &[(u16, u16, usize)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>) -> (Vec<u8>, Stats) {
     let ups: Vec<gs::Upload> = gs::scan_uploads(container).into_iter()
         .filter(|u| banks.is_empty() || banks.iter().any(|r| r.contains(&u.data.start)))
         .collect();
@@ -155,6 +156,10 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let rest: Vec<gs::Upload> = ups.iter().filter(|u| !groups.iter().flatten().any(|g| g.data.start == u.data.start)).cloned().collect();
     if !rest.is_empty() { groups.insert(0, rest); for g in &mut map_group { *g += 1; } }
     let mut mats = Materials::from_groups(container, &groups);
+    // Streamed pictures: a bank's sub-bank of four or more same-sized 8-bit pictures, all at DBP 0 (ARENA's section 11)
+    let streamed: Vec<Vec<gs::Upload>> = groups.iter()
+        .filter(|g| g.len() >= 4 && g.iter().all(|u| u.psm == 0x13 && u.dbp == 0 && (u.width, u.height) == (g[0].width, g[0].height)))
+        .cloned().collect();
 
     #[derive(Default)]
     struct G { pos: Vec<f32>, nrm: Vec<f32>, uv: Vec<f32>, col: Vec<f32>, idx: Vec<u32>, first: Option<usize> }
@@ -405,6 +410,8 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     // 30 fps: the game advances these once per two 60 Hz fields (unmeasured)
     let animated = mats.animate(&mut bld, &seqs, 30.0);
     if animated > 0 { eprintln!("{name}: {animated} animated texture(s) from {} frame sequence(s)", seqs.len()); }
+    // 30 fps: one picture each two frames [V PCSX2 ARENA, t4core state 43]
+    let animated = animated + mats.stream(&mut bld, container, &streamed, streams, 30.0);
 
     let scale = 0.001f32;
     let (mut verts, mut nmats) = (0, 0);
