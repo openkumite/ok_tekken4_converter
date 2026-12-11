@@ -83,6 +83,8 @@ pub struct Materials {
     /// Every textured crop: (texture index, width, height, RGBA before alpha-mode
     /// processing, alpha mode, cut, TCC) for matching animation frames.
     crops: Vec<(usize, u32, u32, Vec<u8>, &'static str, u8, bool)>,
+    /// Each crop's TEX0, its window's corner and its VRAM group (for [`Materials::stream`]).
+    windows: Vec<(gs::Tex0, [u32; 2], usize)>,
     pub resolved: usize,
     pub unresolved: usize,
     pub pngs: Vec<Png>,
@@ -97,7 +99,7 @@ impl Materials {
         let mut vram = Vram::new();
         let set = gs::best_set(data, sets, texs).map(|s| s.to_vec()).unwrap_or_else(|| sets.concat());
         for u in &set { vram.write(data, u); }
-        Materials { vram, alt: Vec::new(), group_alt: Vec::new(), forced: None, has_data: !set.is_empty(), cache: HashMap::new(), mean_alpha: HashMap::new(), uniform: HashMap::new(), crops: Vec::new(), fallback: None, resolved: 0, unresolved: 0, pngs: Vec::new() }
+        Materials { vram, alt: Vec::new(), group_alt: Vec::new(), forced: None, has_data: !set.is_empty(), cache: HashMap::new(), mean_alpha: HashMap::new(), uniform: HashMap::new(), crops: Vec::new(), windows: Vec::new(), fallback: None, resolved: 0, unresolved: 0, pngs: Vec::new() }
     }
 
     /// Build from an explicit upload list (all written to VRAM in order).
@@ -119,7 +121,7 @@ impl Materials {
                 alt.push((v, g.iter().map(|u| u.dbp).collect()));
             }
         }
-        Materials { vram, alt, group_alt, forced: None, has_data: !all.is_empty(), cache: HashMap::new(), mean_alpha: HashMap::new(), uniform: HashMap::new(), crops: Vec::new(), fallback: None, resolved: 0, unresolved: 0, pngs: Vec::new() }
+        Materials { vram, alt, group_alt, forced: None, has_data: !all.is_empty(), cache: HashMap::new(), mean_alpha: HashMap::new(), uniform: HashMap::new(), crops: Vec::new(), windows: Vec::new(), fallback: None, resolved: 0, unresolved: 0, pngs: Vec::new() }
     }
 
     /// Select the upload group the following batches sample (the texture sub-bank that
@@ -172,6 +174,7 @@ impl Materials {
             finish(&mut rgba, alpha, cut);
             let png = gltf::png_bytes(w, h, &rgba);
             self.crops.push((b.textures.len(), w, h, raw, alpha, cut, t.tcc));
+            self.windows.push((t, [x0, y0], g));
             let m = b.textured_material(&format!("tex_{}_{}_{}_{x0}_{y0}_{w}x{h}", t.tbp, t.cbp, t.csa), &png, clamped, alpha);
             self.pngs.push(Png { png, width: w, height: h, bpp: if t.psm == 0x14 { 4 } else { 8 } });
             self.cache.insert(key, m);
@@ -216,6 +219,35 @@ impl Materials {
                 n += 1;
                 break;
             }
+        }
+        n
+    }
+
+    /// Streamed pictures (ARENA's front-row crowd and the cage's flicker, `arena::STREAMS`): the game uploads one
+    /// picture of a sequence a frame (its section 11 sub-banks, the pictures' DBP 0 a placeholder it writes) over the
+    /// texture at `tbp` sampled with the palette at `cbp`, from picture `phase` on. Each crop of that TEX0 gets the
+    /// sequence of its size as GS-sampled frames; its materials carry `ps2_frames` / `ps2_fps` as [`Self::animate`]'s.
+    pub fn stream(&self, b: &mut Builder, data: &[u8], seqs: &[Vec<gs::Upload>], targets: &[(u16, u16, usize)], fps: f32) -> usize {
+        let mut n = 0;
+        for ((tex, w, h, _, alpha, cut, tcc), (t, [x0, y0], g)) in self.crops.iter().zip(&self.windows) {
+            let Some(&(_, _, phase)) = targets.iter().find(|s| (s.0, s.1) == (t.tbp, t.cbp)) else { continue };
+            let Some(seq) = seqs.iter().find(|s| (s[0].width, s[0].height) == (*w, *h)) else { continue };
+            let mut vram = Vram { mem: self.vram_for(*g).mem.clone() };
+            let frames: Vec<usize> = (0..seq.len()).map(|i| {
+                let u = &seq[(i + phase) % seq.len()];
+                vram.write(data, &gs::Upload { dbp: t.tbp, dbw: t.tbw, ..u.clone() });
+                let mut px = vram.sample(*t, *x0, *y0, *w, *h);
+                if !tcc { for p in px.chunks_exact_mut(4) { p[3] = 255; } }
+                finish(&mut px, alpha, *cut);
+                b.frame_texture(&format!("stream_{tex}_{i}"), &gltf::png_bytes(*w, *h, &px), *tex)
+            }).collect();
+            for m in b.materials.iter_mut().filter(|m| m["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64() == Some(*tex as u64)) {
+                let mut ex = m.get("extras").cloned().unwrap_or(serde_json::json!({}));
+                ex["ps2_frames"] = serde_json::json!(frames);
+                ex["ps2_fps"] = serde_json::json!(fps);
+                m["extras"] = ex;
+            }
+            n += 1;
         }
         n
     }

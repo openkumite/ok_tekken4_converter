@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 37, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 38, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -261,6 +261,10 @@ gallery blends Cd * f as Cd * max(f - 1, 0) + Cd * min(f, 1). AIRPORT against it
 CLUT) uploads to one address, e.g. HON-MARU's and Stage P's 32 torch-flame frames (32x64 4-bit, section 11). The
 bank holds one of them (HON-MARU: frame 20), so every material whose texels equal a frame gets all frames as extra
 glTF textures (`extras.ps2_frames`, `extras.ps2_fps` = 30, unmeasured) and the gallery flips them.
+ARENA streams pictures into resident textures instead (`arena::STREAMS`, format 38): its bank's section 11 holds
+100 crowd rows (128x64) and 129 cage flicker pictures (64x64), all 8-bit at DBP 0; the game sends one to each of
+two buffers per sequence every two frames (30 a second, measured on PCSX2), so those materials get the sequence
+from the picture each shows at the fight's start.
 Runtime objects: node table entries with an object id (u16 +0x9c) and slot (u16 +0x9e) form 18-slot rigs the game
 moves from code (identity transforms in the file). BUILDING has two helicopters, Stage N one (slot 6 tail rotor,
 10 main rotor, 14 body, 16/17 searchlight); they used to sit stacked at the stage origin under the skylight.

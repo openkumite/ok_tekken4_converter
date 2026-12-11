@@ -22,6 +22,13 @@ pub const DYNAMIC_UV_TEXTURES: &[(&str, &[u16])] = &[("AIRPORT", &[])];
 /// sprite, also used by the plane lights).
 pub const LAMP_TEXTURES: &[(&str, &[(u16, u16)], &str)] = &[("AIRPORT", &[(3968, 4782)], "tex_3392_4790_0_480_47_")];
 
+/// Textures the game streams pictures into per stage (writer not traced; [V PCSX2 ARENA practice, job t4arenalife]): the
+/// texture (file TBP, CBP) and the picture it shows at the fight's frame 0. Each takes the next picture of the bank's
+/// sub-bank of its size every two frames (section 11: 100 crowd rows 128x64, 129 flicker pictures 64x64), into two
+/// buffers per sequence. The start differs between loads (state 43: 38 / 19 / 74 / 69 over the fight counter
+/// 0x35871C / 2; a fresh load 18 / 93 / 69 / 85): state 43's.
+pub const STREAMS: &[(&str, &[(u16, u16, usize)])] = &[("ARENA", &[(64, 394, 38), (96, 398, 19), (320, 683, 74), (352, 711, 69)])];
+
 /// Round-start cameras solved from PCSX2 GS dumps (stage coordinates, metres):
 /// stage strips matched to drawn GS strips by UV, then camera centre and forward
 /// axis from the projection (median reprojection error ~0.02 px on AIRPORT).
@@ -158,6 +165,7 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Opti
         .map(|x| x.offset as usize..x.offset as usize + x.size as usize).collect();
     let dynamic: &[u16] = DYNAMIC_UV_TEXTURES.iter().find(|(n, _)| Some(*n) == name).map(|(_, t)| *t).unwrap_or(&[]);
     let (lamps, glow): (&[(u16, u16)], &str) = LAMP_TEXTURES.iter().find(|(n, _, _)| Some(*n) == name).map(|(_, t, g)| (*t, *g)).unwrap_or((&[], ""));
+    let streams: &[(u16, u16, usize)] = STREAMS.iter().find(|(n, _)| Some(*n) == name).map(|(_, s)| *s).unwrap_or(&[]);
     let vents = emitters(body, sections);
     let rig_motion = match rig {
         Some((mv, bk, v)) => stage_obj::rig_motions(body, sections, &stage::nodes(&body[a..b]), mv, bk, v),
@@ -165,6 +173,35 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Opti
     };
     // (the nodes of a set of type 3 (id 3xxxxxxxx in POS +0x60): 0x23E1D8 lays its one copy at the eye's x, z)
     let eye: std::collections::BTreeSet<u16> = crate::breaks::debris(body, sections).into_iter().filter(|d| d.id / 100_000_000 == 3).flat_map(|d| d.nodes).collect();
-    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, glow, &vents, camera.target, &rig_motion, &eye);
+    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, streams, glow, &vents, camera.target, &rig_motion, &eye);
     Some((glb, st, camera))
+}
+
+#[cfg(test)]
+mod tests {
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release arena_streams`: ARENA's front-row crowd plays section 11's
+    /// 100 pictures and the cage's flicker its 129, each texture from its own start, as PCSX2 streams them.
+    #[test]
+    fn arena_streams() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let id = a.release.entry(995 + 4 * 9);
+        let body = a.read(id)?;
+        let mut keyed = body.clone();
+        crate::container::unkey(&mut keyed, id);
+        let secs = crate::container::parse(&keyed, id).ok_or_else(|| anyhow::anyhow!("not an arena"))?;
+        let (glb, _, _) = super::export(&body, &secs, 8, Some("ARENA"), None, "arena").ok_or_else(|| anyhow::anyhow!("no model"))?;
+        let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
+        let frames = |name: &str| -> Vec<u64> {
+            let m = doc["materials"].as_array().into_iter().flatten().find(|m| m["name"].as_str().is_some_and(|s| s.starts_with(name)));
+            m.and_then(|m| m["extras"]["ps2_frames"].as_array()).into_iter().flatten().filter_map(|f| f.as_u64()).collect()
+        };
+        let (b, a, d, c) = (frames("tex_64_394_"), frames("tex_96_398_"), frames("tex_320_683_"), frames("tex_352_711_"));
+        assert_eq!((b.len(), a.len(), d.len(), c.len()), (100, 100, 129, 129));
+        // (the pictures in a row, each texture its own)
+        assert!([&a, &b, &c, &d].iter().all(|f| f.windows(2).all(|w| w[1] == w[0] + 1)) && a[0] != b[0]);
+        Ok(())
+    }
 }
