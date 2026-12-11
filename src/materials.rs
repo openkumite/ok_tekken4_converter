@@ -260,15 +260,6 @@ impl Materials {
         overlay
     }
 
-    /// Average colour (0..1, sRGB) of the texture region a TEX0/CLAMP samples.
-    pub fn avg(&self, t: gs::Tex0, c: Clamp) -> [f32; 3] {
-        if !self.has_data { return [0.5; 3]; }
-        let (x0, y0, w, h, _) = region(t, c);
-        let px = self.vram_for(self.pick(t)).sample(t, x0, y0, w.min(256), h.min(256));
-        let n = (px.len() / 4).max(1) as f32;
-        [0, 1, 2].map(|k| px.chunks_exact(4).map(|p| p[k] as f32).sum::<f32>() / n / 255.0)
-    }
-
     /// Flat material with the average colour of the texture region (used for layers
     /// whose UVs the game generates at runtime; their stored UVs would smear).
     pub fn flat(&mut self, b: &mut Builder, t: gs::Tex0, c: Clamp) -> Mapping {
