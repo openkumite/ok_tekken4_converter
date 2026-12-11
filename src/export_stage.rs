@@ -170,6 +170,8 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut groups: BTreeMap<(bool, u32, usize, bool, u32), G> = BTreeMap::new();
     let mut lods: BTreeMap<u32, (f32, [f32; 3])> = BTreeMap::new();
     let mut node_fx: BTreeMap<u32, (crate::stage::Fx, [f32; 3])> = BTreeMap::new();
+    // nodes of +0x60 & 0x2000 (stage::place): lod id -> the node's world place (mm)
+    let mut faces: BTreeMap<u32, [f32; 3]> = BTreeMap::new();
     let mut recv_ids: std::collections::BTreeSet<u32> = Default::default();
     // (the nodes a script shows or hides: their ids, `ps2_brk`)
     let mut brks: BTreeMap<u32, u16> = BTreeMap::new();
@@ -258,7 +260,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         // authored flat facing the usual fight camera; from any other angle they collapse to thin
         // slivers. Exported as camera-facing billboards (extras.ps2_billboard) with the same centre,
         // size, texture and colour.
-        if b.blend && mode == "additive" && b.pos.len() == 4 && b.rig.is_none() && b.env == 0 && !b.scroll {
+        if b.blend && mode == "additive" && b.pos.len() == 4 && b.rig.is_none() && b.rig_rest.is_none() && b.env == 0 && !b.scroll {
             let c = [0, 1, 2].map(|k| b.pos.iter().map(|p| p[k]).sum::<f32>() / 4.0);
             let ext = (0..3).map(|k| b.pos.iter().map(|p| p[k]).fold(f32::MIN, f32::max) - b.pos.iter().map(|p| p[k]).fold(f32::MAX, f32::min)).fold(0.0, f32::max);
             // only round glow sprites (square texture crops, e.g. 32x32); light strips and shafts
@@ -326,7 +328,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             let dst_masked = uses_ad && b.blend && alpha_masks.contains(&key);
             let lod_id = match (b.rig, b.lod) {
                 (Some((g, slot, _)), _) => { let id = RIG | (g << 8) | slot as u32; if let Some(f) = b.fx { node_fx.insert(id, f); } id }
-                (None, Some((id, dd, c))) => { lods.insert(id, (dd, c)); if let Some(b) = b.brk { brks.insert(id, b); } if let Some(f) = b.fx { node_fx.insert(id, f); } if b.recv { recv_ids.insert(id); } id }
+                (None, Some((id, dd, c))) => { lods.insert(id, (dd, c)); if let Some((_, t)) = b.rig_rest { faces.insert(id, t); } if let Some(b) = b.brk { brks.insert(id, b); } if let Some(f) = b.fx { node_fx.insert(id, f); } if b.recv { recv_ids.insert(id); } id }
                 _ => u32::MAX,
             };
             let piv = b.rig.map(|r| r.2).unwrap_or([0.0; 3]);
@@ -371,7 +373,8 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 let wp = [b.pos[i][0] + nn[0] * lift, b.pos[i][1] + nn[1] * lift, b.pos[i][2] + nn[2] * lift];
                 match (b.rig, b.rig_rest) {
                     // animated rig node: back to the node's own frame (the game rebuilds its matrix every frame)
-                    (Some((gid, _, _)), Some((r, t))) if rig_motion.contains_key(&gid) => {
+                    // (or a node of +0x60 & 0x2000, turned to face the eye by the engine, stage::place)
+                    (rig, Some((r, t))) if rig.is_none_or(|(gid, _, _)| rig_motion.contains_key(&gid)) => {
                         let inv = inv3(r);
                         let d = [wp[0] - t[0], wp[1] - t[1], wp[2] - t[2]];
                         let row = |v: [f32; 3]| [0, 1, 2].map(|j| v[0] * inv[0][j] + v[1] * inv[1][j] + v[2] * inv[2][j]);
@@ -541,6 +544,9 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
             // the game hides this node when the camera is farther than draw_distance (metres)
             node["extras"] = json!({"draw_distance": dd * scale, "centre": [c[0] * scale, c[1] * scale, c[2] * scale]});
             if dd <= 0.0 { node["extras"].as_object_mut().unwrap().remove("draw_distance"); }
+            if let Some(t) = faces.get(&lod) {
+                (node["translation"], node["extras"]["ps2_billboard"]) = (json!(t.map(|x| x * scale)), json!(true));
+            }
             if let Some((f, axis)) = node_fx.get(&lod) {
                 // runtime node effects (stage::Fx): scroll per frame in TEX0 page units, fades in metres
                 node["extras"]["ps2_fx"] = json!({"flags": f.flags, "a": f.a, "b": f.b, "near": f.near * scale, "far": f.far * scale,

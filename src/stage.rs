@@ -428,6 +428,9 @@ pub fn place(batches: Vec<Batch>, nodes: &[Node], named: &std::collections::BTre
                 c.brk = Some(n.id);
                 if c.lod.is_none() { c.lod = Some((index(n), 0.0, n.centre)); }
             }
+            // (+0x60 & 0x2000: the draw 0x180EF0 replaces the node's turn by one about y facing the eye: export_stage
+            // writes its batches in the node's own frame, its glTF node at `t` marked `ps2_billboard`)
+            if n.flags & 0x2000 != 0 { c.rig_rest = Some((n.r, n.t)); }
             if let Some((g, slot)) = n.rig { c.rig = Some((g, slot, n.centre)); c.lod = None; c.rig_rest = Some((n.r, n.t)); }
             out.push(c);
         }
