@@ -149,8 +149,8 @@ pub fn fallback_camera() -> StageCamera {
 /// Section `n` of stage container `body` (its `sections`) as a glb, its stats and start camera; None when it is no
 /// MAPTK4 model or draws nothing. `name`: the game's stage name (its estimates and measured camera). `rig`: the
 /// stage's move lists, motion banks and stage index (its helicopters' and panels' motion). `prefix` names the glb's
-/// nodes and materials.
-pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Option<&str>, rig: Option<(&[u8], &[u8], usize)>, prefix: &str) -> Option<(Vec<u8>, export_stage::Stats, StageCamera)> {
+/// nodes and materials. The stage index also identifies Force stages without a localized name.
+pub fn export(body: &[u8], sections: &[container::Section], n: usize, stage_index: usize, name: Option<&str>, rig: Option<(&[u8], &[u8], usize)>, prefix: &str) -> Option<(Vec<u8>, export_stage::Stats, StageCamera)> {
     let sec = sections.get(n)?;
     let (a, b) = (sec.offset as usize, sec.offset as usize + sec.size as usize);
     if b > body.len() || !stage::is_stage(&body[a..b]) { return None; }
@@ -173,7 +173,8 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Opti
     };
     // (the nodes of a set of type 3 (id 3xxxxxxxx in POS +0x60): 0x23E1D8 lays its one copy at the eye's x, z)
     let eye: std::collections::BTreeSet<u16> = crate::breaks::debris(body, sections).into_iter().filter(|d| d.id / 100_000_000 == 3).flat_map(|d| d.nodes).collect();
-    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, streams, glow, &vents, camera.target, &rig_motion, &eye);
+    let force = crate::force::STAGES.iter().any(|&v| usize::from(v) == stage_index);
+    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, streams, glow, &vents, camera.target, &rig_motion, &eye, !force);
     Some((glb, st, camera))
 }
 
@@ -191,7 +192,7 @@ mod tests {
         let mut keyed = body.clone();
         crate::container::unkey(&mut keyed, id);
         let secs = crate::container::parse(&keyed, id).ok_or_else(|| anyhow::anyhow!("not an arena"))?;
-        let (glb, _, _) = super::export(&body, &secs, 8, Some("ARENA"), None, "arena").ok_or_else(|| anyhow::anyhow!("no model"))?;
+        let (glb, _, _) = super::export(&body, &secs, 8, 9, Some("ARENA"), None, "arena").ok_or_else(|| anyhow::anyhow!("no model"))?;
         let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
         let frames = |name: &str| -> Vec<u64> {

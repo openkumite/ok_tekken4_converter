@@ -45,7 +45,7 @@ use ok_converter_common::io::{Ctx, DiscFile};
 use ok_converter_common::psx;
 use serde_json::{Value, json};
 
-pub const FORMAT: i64 = 39;
+pub const FORMAT: i64 = 40;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
@@ -443,6 +443,72 @@ pub(crate) fn placed(glb: &[u8], m: [f32; 16], extras: &serde_json::Map<String, 
     Some(out)
 }
 
+/// An arena's breakable objects (`t4_breaks`, breaks.rs): each record's id, place (`place_mm`), script keys and quads
+/// (indices in `t4_quads`, and in `t4_walls` those `standing`), the nodes that start hidden (+0x60 & 0x800 of those the
+/// scripts and debris name), the debris models and kinds; None without records or hidden nodes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn t4_breaks(
+    name: &str,
+    body: &[u8],
+    secs: &[container::Section],
+    elf: &[u8],
+    rel: index::Release,
+    v: usize,
+    place_mm: &Place,
+    place_m: &Place,
+    standing: &[usize],
+    main: Option<&Value>,
+    posts: &[[f32; 2]],
+) -> Result<Option<Value>> {
+    let sec = |n: usize| {
+        secs.get(n).and_then(|s| body.get(s.offset as usize..(s.offset as usize).checked_add(s.size as usize)?))
+    };
+    let brk = sec(9).map(|mho| crate::breaks::breaks(body, secs, mho)).unwrap_or_default();
+    let named = crate::breaks::named(body, secs);
+    let nodes = sec(8).map(|s| guarded(name, || crate::stage::nodes(s))).transpose()?.unwrap_or_default();
+    let hidden: Vec<u16> = (nodes.iter())
+        .filter(|n| n.flags & 0x800 != 0 && named.contains(&n.id))
+        .map(|n| n.id)
+        .collect::<std::collections::BTreeSet<u16>>()
+        .into_iter()
+        .collect();
+    if brk.is_empty() && hidden.is_empty() {
+        return Ok(None);
+    }
+    // (each one's walk-grid cells it alone blocks, within 3 m of it: those the grid made without its quads frees;
+    // [column, row] of `walls`)
+    let all = sec(9).map(walls::quads).unwrap_or_default();
+    let records: Vec<Value> = (brk.iter())
+        .map(|b| {
+            let walls: Vec<usize> = b.quads.iter().filter_map(|q| standing.iter().position(|s| s == q)).collect();
+            let at = place_m.point(b.place.map(|v| v / 1000.0));
+            let rest: Vec<[[f32; 3]; 4]> = (all.iter().enumerate()).filter(|(k, _)| !b.quads.contains(k)).map(|q| *q.1).collect();
+            let cells = match (main, walls::grid(&rest, place_mm.base[1], place_mm, posts)) {
+                (Some(g), Some(without)) => walls::freed(g, &without, [at[0], at[2]], 3.0),
+                _ => vec![],
+            };
+            json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls, "cells": cells})
+        })
+        .collect();
+    // (the debris models the scripts' effects 100 and over throw out: each one's id and nodes (id, place less
+    // the model's origin and turn, arena space mm), the stage's kinds and the arena's placing: base mm, cos, sin)
+    let debris: Vec<Value> = (crate::breaks::debris(body, secs).into_iter())
+        .map(|d| {
+            let nodes: Vec<Value> = (d.nodes.iter())
+                .filter_map(|&id| nodes.iter().find(|n| n.id == id))
+                .map(|n| {
+                    let at = [n.t[0] - d.origin[0], n.t[1] - d.origin[1], n.t[2] - d.origin[2]];
+                    json!([n.id, at, n.r.concat(), n.t])
+                })
+                .collect();
+            json!({"id": d.id, "nodes": nodes})
+        })
+        .collect();
+    let kinds: Vec<Value> = (0..30).map(|k| crate::breaks::kind(elf, rel, v, k).unwrap_or(Value::Null)).collect();
+    let place = [place_mm.base[0], place_mm.base[1], place_mm.base[2], place_mm.cos, place_mm.sin];
+    Ok(Some(json!({"records": records, "hidden": hidden, "debris": debris, "kinds": kinds, "place": place})))
+}
+
 /// The fighters' light at `at` (metres, arena space) as the game blends it each frame at a fighter's hips (0x207b80):
 /// the ambient and each light index 1..3 over the stage's records by normalised 1/distance weights. Directions turned
 /// by `place`. shortcut: once, at the start's midpoint (the game: per fighter, every frame); upgrade: the engine
@@ -497,6 +563,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         out.write(&format!("assets/pictures/t4/select_panel_{k:02}.png"), &picture(k)?)?;
     }
     let mut stages = vec![];
+    // (each song an arena's file holds, for the front end's songs that are one of them)
+    let mut sung: std::collections::BTreeMap<usize, Value> = Default::default();
     for (k, (v, name, pictures, start, flip)) in ARENAS.iter().enumerate() {
         let id = rel.entry(ARENA_FILE + 4 * v);
         let body = a.read(id)?;
@@ -515,6 +583,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 &body,
                 &secs,
                 8,
+                *v as usize,
                 game_name.as_deref(),
                 Some((&moves, &banks, *v as usize)),
                 &format!("stage_{id:04}_08"),
@@ -607,56 +676,25 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         if !quads.is_empty() {
             extras.insert("t4_quads".into(), json!(quads));
         }
-        // its breakable objects (`t4_breaks`, breaks.rs): each record's id, place (Tekken Tag's, mm), script keys and
-        // quads (indices in `t4_quads`, and in `t4_walls` those standing), the nodes that start hidden (+0x60 & 0x800 of
-        // those the scripts and debris name), the debris models and kinds
-        let brk = sec(9).map(|mho| crate::breaks::breaks(&body, &secs, mho)).unwrap_or_default();
-        if !brk.is_empty() {
-            let named = crate::breaks::named(&body, &secs);
-            let nodes = sec(8).map(|s| guarded(name, || crate::stage::nodes(s))).transpose()?.unwrap_or_default();
-            let hidden: Vec<u16> = (nodes.iter())
-                .filter(|n| n.flags & 0x800 != 0 && named.contains(&n.id))
-                .map(|n| n.id)
-                .collect::<std::collections::BTreeSet<u16>>()
-                .into_iter()
-                .collect();
-            // (each one's walk-grid cells it alone blocks, within 3 m of it: those the grid made without its quads frees;
-            // [column, row] of `walls`)
-            let all = sec(9).map(walls::quads).unwrap_or_default();
-            let main = extras.get("walls").cloned();
-            let records: Vec<Value> = (brk.iter())
-                .map(|b| {
-                    let walls: Vec<usize> = b.quads.iter().filter_map(|q| standing.iter().position(|s| s == q)).collect();
-                    let at = place_m.point(b.place.map(|v| v / 1000.0));
-                    let rest: Vec<[[f32; 3]; 4]> = (all.iter().enumerate()).filter(|(k, _)| !b.quads.contains(k)).map(|q| *q.1).collect();
-                    let cells = match (&main, walls::grid(&rest, place_mm.base[1], &place_mm, &posts)) {
-                        (Some(g), Some(without)) => walls::freed(g, &without, [at[0], at[2]], 3.0),
-                        _ => vec![],
-                    };
-                    json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls, "cells": cells})
-                })
-                .collect();
-            // (the debris models the scripts' effects 100 and over throw out: each one's id and nodes (id, place less
-            // the model's origin and turn, arena space mm), the stage's kinds and the arena's placing: base mm, cos, sin)
-            let debris: Vec<Value> = (crate::breaks::debris(&body, &secs).into_iter())
-                .map(|d| {
-                    let nodes: Vec<Value> = (d.nodes.iter())
-                        .filter_map(|&id| nodes.iter().find(|n| n.id == id))
-                        .map(|n| {
-                            let at = [n.t[0] - d.origin[0], n.t[1] - d.origin[1], n.t[2] - d.origin[2]];
-                            json!([n.id, at, n.r.concat(), n.t])
-                        })
-                        .collect();
-                    json!({"id": d.id, "nodes": nodes})
-                })
-                .collect();
-            let kinds: Vec<Value> =
-                (0..30).map(|k| crate::breaks::kind(&a.elf, rel, *v as usize, k).unwrap_or(Value::Null)).collect();
-            let place = [place_mm.base[0], place_mm.base[1], place_mm.base[2], place_mm.cos, place_mm.sin];
-            extras.insert(
-                "t4_breaks".into(),
-                json!({"records": records, "hidden": hidden, "debris": debris, "kinds": kinds, "place": place}),
-            );
+        // its breakable objects (`t4_breaks`, breaks.rs; none without records: Jungle's and Beach's hidden debris nodes
+        // are their sliding tiles, drawn by their own rules)
+        let main = extras.get("walls").cloned();
+        if let Some(b) = t4_breaks(
+            name,
+            &body,
+            &secs,
+            &a.elf,
+            rel,
+            *v as usize,
+            &place_mm,
+            &place_m,
+            &standing,
+            main.as_ref(),
+            &posts,
+        )?
+        .filter(|b| b["records"].as_array().is_some_and(|r| !r.is_empty()))
+        {
+            extras.insert("t4_breaks".into(), b);
         }
         let light = sec(2).and_then(|s| {
             let doc = stage_light::decode(
@@ -742,9 +780,11 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 let samples: Vec<i16> = l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect();
                 let f = format!("t4/music/stage_{v:02}.flac");
                 out.write(&format!("assets/{f}"), &psx::flac(&psx::Pcm { rate: MUSIC_RATE, channels: 2, samples })?)?;
+                let loop_start = json!(so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64));
+                sung.insert(so.index, json!({"file": f, "loop_start": loop_start}));
                 entry.insert("music".into(), json!(f));
                 entry.insert("seconds".into(), json!((l.len() as f64 / MUSIC_RATE as f64 * 10.0).round() / 10.0));
-                entry.insert("loop_start".into(), json!(so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64)));
+                entry.insert("loop_start".into(), loop_start);
             }
         }
         ctx.log(&format!(
@@ -760,7 +800,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
     hud(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
     crate::effects::export(&mut a, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
     if rel == index::Release::Pal {
-        front(&mut a, &songs, skip, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
+        front(&mut a, &songs, &snd.music, &sung, skip, &mut |f, b| out.write(&format!("assets/{f}"), b))?;
         let cpu = crate::cpu::export(&a.elf).ok_or_else(|| anyhow!("the CPU's tables are out of the executable"))?;
         out.write("assets/t4/cpu.json", &serde_json::to_vec(&cpu)?)?;
         let bank = a.read(crate::cpu::CAMERA_BANK)?;
@@ -819,11 +859,16 @@ const FRONT_SCREENS: [(&str, u16); 19] = [
 /// `t4/front/font6.png`, its icons (file 7) `t4/front/icon_K.png`, the help texts (file 8, Latin-1, 0x05 ends one), the
 /// title's pictures (file 1388) `t4/front/title_KK.png`;
 /// the VS screen (vs_screen.rs: file 532 = NTSC 243, the portraits and the glow file 247 = NTSC 244-271) with the
-/// roster's portrait 0x329F30[16 r + 8] and glow tints 0x32A0C0; the select songs (bgm.rs: SELECT 1P / 2P) as
-/// `t4/music/select_*.flac`.
+/// roster's portrait 0x329F30[16 r + 8] and glow tints 0x32A0C0, TEKKEN FORCE's stage cards `force_card_K.png`; the
+/// select songs (bgm.rs: SELECT 1P / 2P) as `t4/music/select_*.flac`, TEKKEN FORCE's ending's (STAFF ROLL, 0x263E38's
+/// song 0x12) as `t4/music/staff_roll.flac`, CONTINUE? and GAME OVER (0x1E05A8's song 0x10, 0x1E0460's 0x11), TEKKEN
+/// FORCE's stages' (`force_K`: the stage table 0x31ABF0's 12 + K, 0x19A4D0) and its last boss's (`force_boss`: ARENA,
+/// 0x261510's 0x223838(0xC)); a song an arena's file holds (`sung`) is that file.
 fn front(
     a: &mut Archive,
     songs: &[bgm::Song],
+    stage_songs: &[i32],
+    sung: &std::collections::BTreeMap<usize, Value>,
     skip: &[&str],
     out: &mut dyn FnMut(&str, &[u8]) -> Result<()>,
 ) -> Result<()> {
@@ -894,8 +939,19 @@ fn front(
         }
         vs.insert(key.into(), files.into());
     }
-    // (0x329F30 as the HUD's plates; the tints by 0x329F30's PAL offset too)
+    // (TEKKEN FORCE's: its stage's card and the frame over it, NTSC 272..276, keyed and LZSS; 0x1FA848's slot 0x5A picture
+    // 0x1C + stage, 0x5B picture 0x20)
     let rel = a.release;
+    let mut cards = vec![];
+    for k in 0..5 {
+        let d = crate::movelist::decompress(&a.read_keyed(rel.entry(272 + k))?);
+        let p = tim2::scan(&d).into_iter().next().with_context(|| format!("TEKKEN FORCE's card {k}: no picture"))?;
+        let f = format!("t4/front/force_card_{k}.png");
+        out(&f, &png(&p))?;
+        cards.push(json!({"file": f, "size": [p.width, p.height]}));
+    }
+    vs.insert("force".into(), cards.into());
+    // (0x329F30 as the HUD's plates; the tints by 0x329F30's PAL offset too)
     let at = |va: usize| va.checked_sub(0x17F000);
     let pic = |r: usize| at(rel.va(0x329F30) + 16 * r + 8).and_then(|o| a.elf.get(o)).map_or(-1, |&b| i32::from(b));
     vs.insert("pic_of_roster".into(), (0..25).map(pic).collect::<Vec<_>>().into());
@@ -953,7 +1009,21 @@ fn front(
     }
     if !skip.contains(&"music") {
         let mut music = serde_json::Map::new();
-        for (key, index) in [("select_1p", 0), ("select_2p", 1)] {
+        let force =
+            (0..4).filter_map(|k| Some((format!("force_{}", k + 1), usize::try_from(*stage_songs.get(12 + k)?).ok()?)));
+        let named = [
+            ("select_1p", 0),
+            ("select_2p", 1),
+            ("staff_roll", 18),
+            ("continue", 16),
+            ("game_over", 17),
+            ("force_boss", 12),
+        ];
+        for (key, index) in named.map(|(k, i)| (k.to_string(), i)).into_iter().chain(force) {
+            if let Some(v) = sung.get(&index) {
+                music.insert(key, v.clone());
+                continue;
+            }
             let Some(so) = songs.iter().find(|s| s.index == index) else { continue };
             let d = a.read(so.entry)?;
             let pcm = adpcm::decode(&so.data(&d, false), adpcm::Layout { channels: 2, interleave: 0x200 });
@@ -962,7 +1032,7 @@ fn front(
                 let f = format!("t4/music/{key}.flac");
                 out(&f, &psx::flac(&psx::Pcm { rate: MUSIC_RATE, channels: 2, samples })?)?;
                 music.insert(
-                    key.into(),
+                    key,
                     json!({"file": f, "loop_start": so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64)}),
                 );
             }
@@ -1233,7 +1303,7 @@ mod tests {
         container::unkey(&mut keyed, id);
         let secs = container::parse(&keyed, id).context("not an arena")?;
         let name = index::stage_names(&a.elf).get(6).cloned();
-        let (glb, ..) = arena::export(&body, &secs, 8, name.as_deref(), None, "lab").context("no model")?;
+        let (glb, ..) = arena::export(&body, &secs, 8, 6, name.as_deref(), None, "lab").context("no model")?;
         let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
         let material = |node: &serde_json::Value| {

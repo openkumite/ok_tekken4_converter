@@ -30,8 +30,9 @@ pub enum Release { NtscU, Pal }
 
 impl Release {
     pub fn of(boot: &str) -> Release { if boot.starts_with("SCES_508.78") { Release::Pal } else { Release::NtscU } }
-    /// The entry holding NTSC-U entry `ntsc`. PAL: the music streams (277..279) and everything after them up to the
-    /// stages (992..1059) are 289 entries later (566..568, 1281..1348; the languages' text and pictures come first).
+    /// The entry holding NTSC-U entry `ntsc`. PAL: TEKKEN FORCE's cards (272..276), the music streams (277..279) and
+    /// everything after them up to the stages (992..1059) are 289 entries later (561..568, 1281..1348; the languages'
+    /// text and pictures come first).
     /// The VS stage select's pictures (113) are PAL's 242, the common motion bank (19) PAL's 64.
     pub fn entry(self, ntsc: u16) -> u16 {
         match (self, ntsc) {
@@ -43,14 +44,14 @@ impl Release {
             (Release::Pal, 19) => 64,
             // (the movies)
             (Release::Pal, 48..=75) => ntsc + 129,
-            (Release::Pal, 277..=1059) => ntsc + 289,
+            (Release::Pal, 272..=1059) => ntsc + 289,
             // (the fight HUD's pictures and name plates, TEKKEN FORCE's HUD: PAL's 1386 / 1387 / 1390)
             (Release::Pal, 1097 | 1098 | 1101) => ntsc + 289,
             _ => ntsc,
         }
     }
     /// NTSC-U entry id of an entry of this release (the inverse of `entry`).
-    pub fn ntsc_entry(self, id: u16) -> u16 { if self == Release::Pal && (566..=1348).contains(&id) { id - 289 } else { id } }
+    pub fn ntsc_entry(self, id: u16) -> u16 { if self == Release::Pal && (561..=1348).contains(&id) { id - 289 } else { id } }
     /// Address of an NTSC-U table in this release's executable; 0 where it is not known.
     /// PAL: found by the code that reads each table (0x215cf8 the IOP modules, 0x257cb0 the shadow darkness) or by its
     /// contents (the song tables, the SE descriptors, the shorelines).

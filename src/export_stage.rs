@@ -122,7 +122,7 @@ pub struct Stats { pub batches: usize, pub verts: usize, pub tris: usize, pub ma
 /// `focus`: fight-area centre (metres), the point runtime objects (helicopters) circle and light.
 /// `lamps`: lamp-head texture addresses that get estimated flare billboards (see main.rs).
 /// `streams`: the textures the game streams pictures of a bank's sub-bank into (`arena::STREAMS`).
-pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], streams: &[(u16, u16, usize)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>) -> (Vec<u8>, Stats) {
+pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], streams: &[(u16, u16, usize)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>, billboard: bool) -> (Vec<u8>, Stats) {
     let ups: Vec<gs::Upload> = gs::scan_uploads(container).into_iter()
         .filter(|u| banks.is_empty() || banks.iter().any(|r| r.contains(&u.data.start)))
         .collect();
@@ -260,7 +260,9 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         // authored flat facing the usual fight camera; from any other angle they collapse to thin
         // slivers. Exported as camera-facing billboards (extras.ps2_billboard) with the same centre,
         // size, texture and colour.
-        if b.blend && mode == "additive" && b.pos.len() == 4 && b.rig.is_none() && b.rig_rest.is_none() && b.env == 0 && !b.scroll {
+        // (`billboard` false: TEKKEN FORCE's stages, seen only by the PS2's own camera, drawn as the PS2 draws every node,
+        // flat (0x1808E8): stage 4's dojo window light and floor pools stood up as camera-facing squares)
+        if billboard && b.blend && mode == "additive" && b.pos.len() == 4 && b.rig.is_none() && b.rig_rest.is_none() && b.env == 0 && !b.scroll {
             let c = [0, 1, 2].map(|k| b.pos.iter().map(|p| p[k]).sum::<f32>() / 4.0);
             let ext = (0..3).map(|k| b.pos.iter().map(|p| p[k]).fold(f32::MIN, f32::max) - b.pos.iter().map(|p| p[k]).fold(f32::MAX, f32::min)).fold(0.0, f32::max);
             // only round glow sprites (square texture crops, e.g. 32x32); light strips and shafts

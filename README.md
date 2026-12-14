@@ -21,7 +21,7 @@ arenas. The same from the command line:
     ./target/release/t4_convert pack "Tekken 4.iso" pack/ [--skip=music]
     ./target/release/t4_convert list "Tekken 4.iso"
 
-The pack (format 39, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
+The pack (format 40, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `source`, `stages`, `fighters`, `force`, `skipped`) and
 `assets/`: each arena as t4conv's gallery draws it (`t4/stage_NN.glb`, placed for Tekken Tag, scene extras `t4`,
 `walls`, `camera_walls`, `fighter_light`, and Tekken 4's own collision for the fight: `t4_floor`, the UNDNEW floor's
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
@@ -32,8 +32,19 @@ entry's `people`), Tekken 4's wall reactions (`t4/walls.glb`: the common bank's 
 as clips `t4wall_M` on Paul's skeleton, which OpenKumite turns onto Tekken Tag's fighters), ambient sounds, music (optional: `--skip=music`), stage select pictures, and the fighters for Tekken 4 as OpenKumite's main
 game (`t4/fighters/NN.glb`: the model with a clip per motion its moves play; `NN.json`: the move list's tables, the
 motions' lengths and root tracks, the COMMAND LIST rows with their demonstrations: `src/fighters.rs`). The pack's own code
-reads the disc checked (`archive.rs`); TEKKEN FORCE's four stages in their own space with their scripts, areas and points
-(`t4/force/stage_NN.glb` / `.json`, with the doors' sound `t4/force/door_K.flac`) and its five soldiers (`t4/force/soldier_K.glb` / `.json` / `.channels`: `src/force.rs`); t4conv's modules run under catch_unwind (a panic is that conversion's error).
+reads the disc through `archive.rs`. The converter catches errors in the research modules and reports a failed conversion.
+
+### Tekken Force
+
+Format 40 exports all four stages in their own coordinates, the five soldier models, door sounds,
+stage cards, music cues and breakable objects. The dojo floor lights stay flat. Only objects marked
+by the game turn to face the camera. European discs also supply the fog table and ending scene
+(`t4/force/ending.json`). The US ending and fog table are still unverified.
+
+Reconvert your own disc in **Game data** to update an older pack. For converter development, set
+`T4_DISC` to the path of a European disc image and run `cargo test --release --lib force::tests`.
+The tests check the stage scripts, doors, light orientation, soldiers and ending.
+
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` (t4conv's modules skipped) and `cargo test` pass.
 
 ## Usage
