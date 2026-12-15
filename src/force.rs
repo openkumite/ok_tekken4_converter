@@ -11,6 +11,7 @@
 //! assets/t4/force/soldier_K.json its move list's tables and motions as a fighter's (src/fighters.rs; no rows): the
 //!                                list file's (arena file - 2) part 3 + K, the motions file's (- 1) part 3 + K's part 0
 //! assets/t4/force/soldier_K.channels  its motions' channels (as a fighter's)
+//! assets/t4/force/ending.json   the ending after ALL STAGE CLEAR: its credits, CAST lines and scene ([`ending`]; PAL)
 //! ```
 //!
 //! The script (the arena file's part 14, relocated by 0x25CAC0, read by 0x25E1D0 / 0x25F7B0; offsets from the part's
@@ -245,9 +246,10 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
             secs.get(n).and_then(|s| body.get(s.offset as usize..(s.offset as usize).checked_add(s.size as usize)?))
         };
         let name = format!("Force stage {}", v - 11);
-        let (glb, _, _) =
-            crate::pack::guarded(&name, || arena::export(&body, &secs, 8, None, None, &format!("stage_{id:04}_08")))?
-                .with_context(|| format!("file {id}: no arena model"))?;
+        let (glb, _, _) = crate::pack::guarded(&name, || {
+            arena::export(&body, &secs, 8, usize::from(v), None, None, &format!("stage_{id:04}_08"))
+        })?
+        .with_context(|| format!("file {id}: no arena model"))?;
         let (areas, points) = sec(13).and_then(places).with_context(|| format!("file {id}: no Force places"))?;
         let (start, triggers) = sec(14).and_then(script).with_context(|| format!("file {id}: no Force script"))?;
         // (the arena's own space: m for the model, mm for the rules)
@@ -284,6 +286,20 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         if !quads.is_empty() {
             extras.insert("t4_quads".into(), json!(quads));
         }
+        // its breakable objects (stage 4's eleven paper doors; every stage's debris models' nodes hidden at the start,
+        // as the PS2's +0xA6: PCSX2 job t4force3, stage 4's B state)
+        let standing: Vec<usize> = (faces.iter().enumerate())
+            .filter(|(_, (q, _))| {
+                let (lo, hi) = q.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+                lo < 2000.0 && hi > 0.0
+            })
+            .map(|(k, _)| k)
+            .collect();
+        if let Some(b) =
+            crate::pack::t4_breaks(&name, &body, &secs, &a.elf, rel, v as usize, &place, &place, &standing, None, &[])?
+        {
+            extras.insert("t4_breaks".into(), b);
+        }
         // (the fighters' light at the player's start: event 9's point of the start list, else the first point)
         let start_point = (start.as_array().into_iter().flatten())
             .flat_map(|t| t["subs"].as_array().into_iter().flatten())
@@ -303,6 +319,9 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
             )
         }) {
             extras.insert("fighter_light".into(), crate::pack::fighter_light(&doc, start_point, &place));
+        }
+        if let Some(f) = stage_light::fog(&a.elf, v as usize, rel) {
+            extras.insert("ps2_fog".into(), f);
         }
         let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
         let glb = crate::pack::placed(&glb, identity, &extras).with_context(|| format!("file {id}: t4conv's glb"))?;
@@ -342,13 +361,135 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         out(&format!("t4/force/soldier_{k}.json"), &serde_json::to_vec(&data)?)?;
         soldiers.push(json!(format!("t4/force/soldier_{k}.json")));
     }
-    Ok(json!({"stages": stages, "soldiers": soldiers}))
+    let ending = match rel {
+        crate::index::Release::Pal => {
+            let doc = ending(&a.elf).context("missing Force ending in the European executable")?;
+            out("t4/force/ending.json", &serde_json::to_vec(&doc)?)?;
+            json!("t4/force/ending.json")
+        }
+        crate::index::Release::NtscU => Value::Null,
+    };
+    Ok(json!({"stages": stages, "soldiers": soldiers, "ending": ending}))
+}
+
+/// The ending after ALL STAGE CLEAR (0x263E38, 0x263F90 its frame; PAL addresses) as `t4/force/ending.json`:
+/// `credits` the roll's table (0x32D4A0, 12 bytes a line: u16 kind, char *text, u16 colour, u16 gap; kind 0 x 48, 1 x 64,
+/// 2 x 304, 3 right-aligned to 608, 4 centred, 5 the CAST's place, 6 the end), `dedication` its two lines (0x263E78: y
+/// 190 and 210, centred), the CAST's `stages` (0x2DEA30), `not_fought` / `no_move` / `starring` (0x359C70, 0x359C6C,
+/// 0x32D400), the scene's points (0x260970: `boss` 0x2DD190, standing in view, `player` 0x2DD1A0, out of it (PCSX2 job
+/// t4force3: Heihachi at (40 000, -8 000), Kazuya at (34 700, -7 620) not drawn), the six `soldiers` from 0x2DD1B0: x,
+/// y, z mm, u16 id, u16 facing) and the roll's `speed` (0x263DC8: 1.5 a frame at 60 Hz).
+/// shortcut: NTSC-U's addresses are not known (no ending doc there); upgrade by finding the table by its "CAST" line.
+fn ending(elf: &[u8]) -> Option<Value> {
+    let off = |va: u32| (va as usize).checked_sub(0x17_F000);
+    let u32_ = |va: u32| crate::u32le(elf, off(va)?);
+    let u16_ = |va: u32| u16le(elf, off(va)?);
+    let f32_ = |va: u32| crate::f32le(elf, off(va)?);
+    let text = |va: u32| -> Option<String> {
+        let s = elf.get(off(va)?..)?;
+        let e = s.iter().take(64).position(|&b| b == 0)?;
+        Some(String::from_utf8_lossy(s.get(..e)?).into_owned())
+    };
+    let mut credits = vec![];
+    for k in 0..64 {
+        let at = 0x32_D4A0 + 12 * k;
+        let kind = u16_(at)?;
+        let p = u32_(at + 4)?;
+        let line = if p == 0 { String::new() } else { text(p)? };
+        if kind > 6 {
+            return None;
+        }
+        credits.push(json!([kind, line, u16_(at + 8)?, u16_(at + 10)?]));
+        if kind == 6 {
+            break;
+        }
+    }
+    if credits.last()?.get(0)?.as_u64()? != 6 {
+        return None;
+    }
+    let point = |va: u32| -> Option<Value> {
+        Some(json!({"at": [f32_(va)?, f32_(va + 4)?, f32_(va + 8)?], "id": u16_(va + 12)?, "facing": u16_(va + 14)?}))
+    };
+    let stages = (0..4).map(|k| text(u32_(0x2D_EA30 + 4 * k)?)).collect::<Option<Vec<_>>>()?;
+    let soldiers = (0..6).map(|k| point(0x2D_D1B0 + 16 * k)).collect::<Option<Vec<_>>>()?;
+    Some(json!({
+        "credits": credits,
+        "dedication": [text(0x32_D330)?, text(0x32_D398)?],
+        "stages": stages,
+        "not_fought": text(u32_(0x35_9C70)?)?,
+        "no_move": text(u32_(0x35_9C6C)?)?,
+        "starring": text(0x32_D400)?,
+        "boss": point(0x2D_D190)?,
+        "player": point(0x2D_D1A0)?,
+        "soldiers": soldiers,
+        "speed": 1.5,
+    }))
 }
 
 #[cfg(test)]
 #[allow(clippy::indexing_slicing)] // tests: a failure stops them
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_cards_keep_their_disc_numbers() {
+        use crate::index::Release::{NtscU, Pal};
+        for id in 272..=276 {
+            assert_eq!(NtscU.entry(id), id);
+            assert_eq!(Pal.entry(id), id + 289);
+            assert_eq!(Pal.ntsc_entry(Pal.entry(id)), id);
+        }
+        assert_eq!(Pal.entry(271), 271);
+        assert_eq!(Pal.ntsc_entry(560), 560);
+    }
+
+    #[test]
+    fn reject_unterminated_credits() {
+        assert!(ending(&[]).is_none());
+        let mut data = vec![0; 0x32_D4A0 - 0x17_F000 + 64 * 12];
+        // A bad table can fill all 64 rows without the end marker.
+        assert!(ending(&data).is_none());
+        data[0x32_D4A0 - 0x17_F000] = 7;
+        assert!(ending(&data).is_none());
+    }
+
+    /// The ending's roll as PCSX2's RAM holds it (job t4force3): CAST, the CAST's place, TEKKEN FORCE / Produced by NAMCO /
+    /// Thanks for playing, the end; Heihachi 3.3 m before the six soldiers.
+    #[test]
+    fn ending_roll() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let a = Archive::open(disc.data()?)?;
+        if a.release != crate::index::Release::Pal {
+            return Ok(());
+        }
+        let e = ending(&a.elf).context("no ending")?;
+        let lines: Vec<(u64, &str, u64)> = e["credits"]
+            .as_array()
+            .context("no credits")?
+            .iter()
+            .map(|l| (l[0].as_u64().unwrap_or(9), l[1].as_str().unwrap_or("?"), l[3].as_u64().unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (4, "CAST", 24),
+                (3, "", 72),
+                (5, "", 24),
+                (3, "", 336),
+                (4, "TEKKEN FORCE", 24),
+                (4, "Produced by NAMCO", 24),
+                (4, "Thanks for playing", 260),
+                (6, "", 24)
+            ]
+        );
+        assert_eq!(
+            (e["stages"][3].as_str(), e["not_fought"].as_str(), e["no_move"].as_str()),
+            (Some("STAGE 4"), Some("(You did not fight)"), Some("---"))
+        );
+        assert_eq!((e["boss"]["at"][0].as_f64(), e["soldiers"].as_array().map(Vec::len)), (Some(40000.0), Some(6)));
+        Ok(())
+    }
 
     /// `T4_DISC=<Tekken 4 Europe image> cargo test --release stage_one_script`: stage 1's script as PCSX2 runs it (RAM at its start, job t4force1): the start list places the player at point 0
     /// and three trainees, the first at point 100 (27 640, 0, 1 620) with 20 health and 60 points; area 300 lists 26
@@ -381,6 +522,40 @@ mod tests {
         assert_eq!((&events[4]["w"][3], &events[4]["w"][5], &events[4]["w"][6]), (&json!(0), &json!(20), &json!(60)));
         let area300 = triggers.as_array().context("triggers")?.iter().find(|t| t["area"] == 300).context("area 300")?;
         assert_eq!(area300["subs"][0]["events"].as_array().map(Vec::len), Some(26));
+        Ok(())
+    }
+
+    /// `T4_DISC=… cargo test --release stage_four_paper_doors`: stage 4's eleven paper doors break (POS 1-11, their
+    /// scripts hiding nodes 10-20 and 60-70) and its debris models' nodes start hidden, as the PS2's +0xA6 (PCSX2 job
+    /// t4force3 #11: nodes 30-33, 40-43, 50-52 not shown).
+    #[test]
+    fn stage_four_paper_doors() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let id = a.release.entry(ARENA_FILE + 4 * 15);
+        let body = a.read(id)?;
+        let mut keyed = body.clone();
+        container::unkey(&mut keyed, id);
+        let secs = container::parse(&keyed, id).context("not an arena")?;
+        let place = Place { base: [0.0; 3], cos: 1.0, sin: 0.0 };
+        // Floor lights lie flat. Only nodes explicitly flagged by the game should turn toward the camera.
+        let (glb, ..) = arena::export(&body, &secs, 8, 15, Some("Dojo"), None, "dojo").context("no dojo model")?;
+        let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
+        let doc: Value = serde_json::from_slice(&glb[20..20 + n])?;
+        let mut count = 0;
+        for node in doc["nodes"].as_array().context("missing dojo nodes")? {
+            if node["extras"]["ps2_billboard"] == true {
+                let flags = node["extras"]["ps2_fx"]["flags"].as_u64().context("unflagged camera-facing glow")?;
+                assert_ne!(flags & 0x2000, 0);
+                count += 1;
+            }
+        }
+        assert!(count > 0);
+        let b = crate::pack::t4_breaks("stage 4", &body, &secs, &a.elf, a.release, 15, &place, &place, &[], None, &[])?
+            .context("no breaks")?;
+        assert_eq!(b["records"].as_array().map(Vec::len), Some(11));
+        assert_eq!(b["hidden"], json!([1, 2, 3, 4, 5, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52]));
         Ok(())
     }
 

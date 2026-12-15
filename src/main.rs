@@ -28,8 +28,8 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use classify::Kind;
 use ok_tekken4_converter::{
-    adpcm, arena, bgm, chr, classify, cloth, container, export_chr, export_motion, flyby, gltf, gs, index, materials,
-    motion, movelist, stage, stage_light, stage_obj, stage_snd, tim2,
+    adpcm, arena, bgm, chr, classify, cloth, container, export_chr, export_motion, flyby, gs, index, materials, motion,
+    movelist, stage, stage_light, stage_obj, stage_snd, tim2,
 };
 use rayon::prelude::*;
 use serde::Serialize;
@@ -1207,6 +1207,7 @@ fn convert_one(
                             &body,
                             secs,
                             n,
+                            v,
                             stage_name.as_deref(),
                             rig.as_ref().map(|(m, b)| (&m[..], &b[..], v)),
                             &format!("stage_{name}_{n:02}"),
