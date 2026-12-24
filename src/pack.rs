@@ -987,6 +987,10 @@ fn front(
     for (k, p) in tim2::scan(&crate::movelist::decompress(&a.read_keyed(528)?)).iter().enumerate() {
         out(&format!("t4/front/f528_{k:02}.png"), &png(p))?;
     }
+    // ARCADE's YOU ARE THE CHAMPION! backdrop (file 531's first picture: 0x1FEAD0's buffer 0x92)
+    if let Some(p) = tim2::scan(&a.read(531)?).first() {
+        out("t4/front/f531_00.png", &png(p))?;
+    }
     // the title's pictures (file 1388): the logo, namco, WARNING!, the arcade prologue's text, the copyright, as masks
     let mut files = vec![];
     // (4-bit greys the game tints: written as white with their grey, doubled as the GS's 128 is 1, for alpha)
