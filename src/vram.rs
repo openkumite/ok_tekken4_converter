@@ -51,28 +51,31 @@ fn a4(bp: u32, bw: u32, x: u32, y: u32) -> usize {
 impl Vram {
     pub fn new() -> Self { Vram { mem: vec![0; SIZE] } }
 
-    /// Host-to-local transfer of one upload (TRXPOS assumed 0,0).
-    pub fn write(&mut self, d: &[u8], u: &gs::Upload) {
+    /// Host-to-local transfer of one upload at texel (0, 0).
+    pub fn write(&mut self, d: &[u8], u: &gs::Upload) { self.write_at(d, u, 0, 0); }
+
+    /// [`Self::write`] at texel (`x0`, `y0`) of the buffer (TRXPOS DSAX, DSAY)
+    pub fn write_at(&mut self, d: &[u8], u: &gs::Upload, x0: u32, y0: u32) {
         let (bp, bw, w, h) = (u.dbp as u32, u.dbw as u32, u.width, u.height);
         let src = &d[u.data.clone()];
         match u.psm {
             0x00 => for y in 0..h { for x in 0..w {
                 let s = ((y * w + x) * 4) as usize;
                 if s + 4 > src.len() { return; }
-                let a = a32(bp, bw, x, y);
+                let a = a32(bp, bw, x0 + x, y0 + y);
                 self.mem[a..a + 4].copy_from_slice(&src[s..s + 4]);
             } },
             0x13 => for y in 0..h { for x in 0..w {
                 let s = (y * w + x) as usize;
                 if s >= src.len() { return; }
-                let a = a8(bp, bw, x, y);
+                let a = a8(bp, bw, x0 + x, y0 + y);
                 self.mem[a] = src[s];
             } },
             0x14 => for y in 0..h { for x in 0..w {
                 let p = (y * w + x) as usize;
                 if p / 2 >= src.len() { return; }
                 let v = (src[p / 2] >> ((p & 1) * 4)) & 15;
-                let n = a4(bp, bw, x, y);
+                let n = a4(bp, bw, x0 + x, y0 + y);
                 let (byte, sh) = (n / 2, (n & 1) * 4);
                 self.mem[byte] = (self.mem[byte] & !(15 << sh)) | (v << sh);
             } },

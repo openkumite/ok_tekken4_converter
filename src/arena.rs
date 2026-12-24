@@ -24,10 +24,11 @@ pub const LAMP_TEXTURES: &[(&str, &[(u16, u16)], &str)] = &[("AIRPORT", &[(3968,
 
 /// Textures the game streams pictures into per stage (writer not traced; [V PCSX2 ARENA practice, job t4arenalife]): the
 /// texture (file TBP, CBP) and the picture it shows at the fight's frame 0. Each takes the next picture of the bank's
-/// sub-bank of its size every two frames (section 11: 100 crowd rows 128x64, 129 flicker pictures 64x64), into two
-/// buffers per sequence. The start differs between loads (state 43: 38 / 19 / 74 / 69 over the fight counter
-/// 0x35871C / 2; a fresh load 18 / 93 / 69 / 85): state 43's.
-pub const STREAMS: &[(&str, &[(u16, u16, usize)])] = &[("ARENA", &[(64, 394, 38), (96, 398, 19), (320, 683, 74), (352, 711, 69)])];
+/// sub-bank of its size every two frames (section 11: 100 crowd rows 128x64, 129 flame pictures 64x64), into two
+/// buffers per sequence; the flames at x 64 of theirs (TRXPOS, PCSX2 GS dump t4fx22), beside the floor's reflection.
+/// The start differs between loads (state 43: 38 / 19 / 74 / 69 over the fight counter 0x35871C / 2; a fresh load
+/// 18 / 93 / 69 / 85): state 43's.
+pub const STREAMS: &[(&str, &[(u16, u16, usize)])] = &[("ARENA", &[(64, 394, 38), (96, 398, 19), (320, 695, 74), (352, 699, 69)])];
 
 /// Round-start cameras solved from PCSX2 GS dumps (stage coordinates, metres):
 /// stage strips matched to drawn GS strips by UV, then camera centre and forward
@@ -181,7 +182,7 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, stage_inde
 #[cfg(test)]
 mod tests {
     /// `T4_DISC=<Tekken 4 Europe image> cargo test --release arena_streams`: ARENA's front-row crowd plays section 11's
-    /// 100 pictures and the cage's flicker its 129, each texture from its own start, as PCSX2 streams them.
+    /// 100 pictures and its flames their 129, each texture from its own start, as PCSX2 streams them.
     #[test]
     fn arena_streams() -> anyhow::Result<()> {
         let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
@@ -199,8 +200,10 @@ mod tests {
             let m = doc["materials"].as_array().into_iter().flatten().find(|m| m["name"].as_str().is_some_and(|s| s.starts_with(name)));
             m.and_then(|m| m["extras"]["ps2_frames"].as_array()).into_iter().flatten().filter_map(|f| f.as_u64()).collect()
         };
-        let (b, a, d, c) = (frames("tex_64_394_"), frames("tex_96_398_"), frames("tex_320_683_"), frames("tex_352_711_"));
+        let (b, a, d, c) = (frames("tex_64_394_"), frames("tex_96_398_"), frames("tex_320_695_"), frames("tex_352_699_"));
         assert_eq!((b.len(), a.len(), d.len(), c.len()), (100, 100, 129, 129));
+        // (the lamps the metal floor reflects lie beside the flames: still)
+        assert!(frames("tex_320_683_").is_empty() && frames("tex_352_711_").is_empty());
         // (the pictures in a row, each texture its own)
         assert!([&a, &b, &c, &d].iter().all(|f| f.windows(2).all(|w| w[1] == w[0] + 1)) && a[0] != b[0]);
         Ok(())

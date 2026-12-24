@@ -223,7 +223,7 @@ impl Materials {
         n
     }
 
-    /// Streamed pictures (ARENA's front-row crowd and the cage's flicker, `arena::STREAMS`): the game uploads one
+    /// Streamed pictures (ARENA's front-row crowd and its flames, `arena::STREAMS`): the game uploads one
     /// picture of a sequence a frame (its section 11 sub-banks, the pictures' DBP 0 a placeholder it writes) over the
     /// texture at `tbp` sampled with the palette at `cbp`, from picture `phase` on. Each crop of that TEX0 gets the
     /// sequence of its size as GS-sampled frames; its materials carry `ps2_frames` / `ps2_fps` as [`Self::animate`]'s.
@@ -235,7 +235,7 @@ impl Materials {
             let mut vram = Vram { mem: self.vram_for(*g).mem.clone() };
             let frames: Vec<usize> = (0..seq.len()).map(|i| {
                 let u = &seq[(i + phase) % seq.len()];
-                vram.write(data, &gs::Upload { dbp: t.tbp, dbw: t.tbw, ..u.clone() });
+                vram.write_at(data, &gs::Upload { dbp: t.tbp, dbw: t.tbw, ..u.clone() }, *x0, *y0);
                 let mut px = vram.sample(*t, *x0, *y0, *w, *h);
                 if !tcc { for p in px.chunks_exact_mut(4) { p[3] = 255; } }
                 finish(&mut px, alpha, *cut);
