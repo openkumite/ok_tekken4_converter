@@ -5,6 +5,8 @@
 //! - Group 0 lights the fighters: every frame each fighter blends the ambient and each light index 1..3 over the
 //!   records with normalised 1/distance weights at its hips (0x207b80); light colours are rgb * 255.
 //!   Group 4 is the shadow projection direction (0x209110, negated when y < 0).
+//! - Group 3 (its lights and its ambient) lights the crowd of the arenas that have one, unblended (0x209588, by the
+//!   table at PAL 0x2C6D80: AIRPORT, MALL, SHINJUKU, BEACH, UNDERGROUND).
 //! - Lighting (VU1, per vertex): colour = ambient + sum rgb_i max(0, n.d_i), texture * colour / 128.
 //! - Shadow darkness per stage: s16 table 0x2daf70 (TEXA.TA1 of the shadow texture), alpha = value / 128.
 use serde_json::{Value, json};
@@ -52,6 +54,7 @@ pub fn decode(sec: &[u8], darkness: Option<f32>, shore: Option<Value>) -> Option
     let (n, off, na, offa) = (u32_(sec, 0x38) as usize, u32_(sec, 0x3c) as usize, u32_(sec, 0x44) as usize, u32_(sec, 0x48) as usize);
     let mut lights = Vec::new();
     let mut shadow = None;
+    let (mut crowd, mut crowd_ambient) = (Vec::new(), None);
     for i in 0..n.min(4096) {
         let o = off + 0x30 * i;
         let Some(r) = sec.get(o..o + 0x30) else { break };
@@ -61,6 +64,7 @@ pub fn decode(sec: &[u8], darkness: Option<f32>, shore: Option<Value>) -> Option
         let (group, index) = (r[0x2e], r[0x2f]);
         match group {
             0 if (1..=3).contains(&index) => lights.push(json!({"pos": r3(pos, 0.001), "dir": r3(dir, 1.0), "rgb": r3(rgb, 255.0), "index": index})),
+            3 => crowd.push(json!({"dir": r3(dir, 1.0), "rgb": r3(rgb, 255.0)})),
             4 if shadow.is_none() => shadow = Some(if dir[1] < 0.0 { dir.map(|x| -x) } else { dir }),
             _ => {}
         }
@@ -69,10 +73,12 @@ pub fn decode(sec: &[u8], darkness: Option<f32>, shore: Option<Value>) -> Option
     for i in 0..na.min(4096) {
         let o = offa + 0x20 * i;
         let Some(r) = sec.get(o..o + 0x20) else { break };
+        if r[0x1e] == 3 && crowd_ambient.is_none() { crowd_ambient = Some(r3([f32_(r, 0x10), f32_(r, 0x14), f32_(r, 0x18)], 1.0)); }
         if r[0x1e] != 0 { continue; }
         ambient.push(json!({"pos": r3([f32_(r, 0), f32_(r, 4), f32_(r, 8)], 0.001), "rgb": r3([f32_(r, 0x10), f32_(r, 0x14), f32_(r, 0x18)], 1.0)}));
     }
     if lights.is_empty() && ambient.is_empty() { return None; }
-    Some(json!({"lights": lights, "ambient": ambient, "shadow_dir": shadow.map(|d| r3(d, 1.0)), "shadow_alpha": darkness, "shore": shore,
+    let crowd = crowd_ambient.map(|a| json!({"lights": crowd, "ambient": a}));
+    Some(json!({"crowd": crowd, "lights": lights, "ambient": ambient, "shadow_dir": shadow.map(|d| r3(d, 1.0)), "shadow_alpha": darkness, "shore": shore,
         "camera_rig": {"key": {"dir": [0.0, 0.5, 0.866], "rgb": 127.5}, "fills": [{"dir": [0.8497, -0.1823, -0.4947], "rgb": 63.75}, {"dir": [-0.8529, -0.1736, -0.4924], "rgb": 63.75}], "ambient": 19.2}}))
 }
