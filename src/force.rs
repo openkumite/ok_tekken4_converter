@@ -6,10 +6,12 @@
 //!                                (src/pack.rs), `fighter_light` at the player's start
 //! assets/t4/force/stage_NN.json  {"arena", "file", "areas", "points", "start", "triggers", "objects"} (below; the
 //!                                objects: [`objects`], their quads in `t4_quads` / `t4_walls` placed shut)
-//! assets/t4/force/soldier_K.glb  soldier type K (0-4): stage 12's file's part 0's part K (its model: chr.rs
-//!                                `parse_force`), its pictures part 1's part K, a clip per motion its moves play
+//! assets/t4/force/soldier_K.glb  soldier type K (0-4, the same in every stage's file; 5 stage 14's alone, the Kazuya
+//!                                Fanatics'): the file's part 0's part K (its model: chr.rs `parse_force`), its
+//!                                pictures part 1's part K, a clip per motion its moves play
 //! assets/t4/force/soldier_K.json its move list's tables and motions as a fighter's (src/fighters.rs; no rows): the
 //!                                list file's (arena file - 2) part 3 + K, the motions file's (- 1) part 3 + K's part 0
+//!                                (type 5 has none of its own, its spawns name another's: type 0's here)
 //! assets/t4/force/soldier_K.channels  its motions' channels (as a fighter's)
 //! assets/t4/force/ending.json   the ending after ALL STAGE CLEAR: its credits, CAST lines and scene ([`ending`]; PAL)
 //! ```
@@ -34,8 +36,11 @@ use serde_json::{Value, json};
 
 /// The Force stages' arena numbers.
 pub const STAGES: [u16; 4] = [12, 13, 14, 15];
-/// The soldier types (a spawn's type +0xC).
-pub const SOLDIERS: usize = 5;
+/// The soldier types with a move list (a spawn's list +0xE).
+const LISTS: usize = 5;
+/// The soldier types (a spawn's type +0xC), the last in [`FANATIC_STAGE`]'s file alone.
+pub const SOLDIERS: usize = 6;
+const FANATIC_STAGE: u16 = 14;
 /// NTSC-U entry of arena 0's container (as src/pack.rs's).
 const ARENA_FILE: u16 = 995;
 
@@ -343,21 +348,23 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         ));
         stages.push(json!(json_file));
     }
-    // the soldiers: every stage's files hold the same five (stage 12's taken)
+    // the soldiers: every stage's files hold the same five (stage 12's taken), stage 14's one model more
     let id = rel.entry(ARENA_FILE + 4 * STAGES[0]);
     let (body, lists, banks) = (a.read(id)?, a.read(id - 2)?, a.read(id - 1)?);
+    let fanatic = a.read(rel.entry(ARENA_FILE + 4 * FANATIC_STAGE))?;
     let common = crate::moves::motion_bank(a, rel.entry(crate::fighters::COMMON_BANK))?;
     let part = |d: &[u8], k: usize| -> Result<Vec<u8>> {
         crate::pack::parts(d)
             .and_then(|p| p.get(k).map(|x| x.to_vec()))
             .with_context(|| format!("file {id}'s Force data: no part {k}"))
     };
-    let (models, pictures) = (part(&body, 0)?, part(&body, 1)?);
     let mut soldiers = vec![];
     for k in 0..SOLDIERS {
-        let bank = part(&part(&banks, 3 + k)?, 0)?;
+        let (file, l) = if k < LISTS { (&body, k) } else { (&fanatic, 0) };
+        let (models, pictures) = (part(file, 0)?, part(file, 1)?);
+        let bank = part(&part(&banks, 3 + l)?, 0)?;
         let (glb, data, channels) =
-            crate::fighters::soldier(&part(&lists, 3 + k)?, &bank, &common, &part(&models, k)?, &part(&pictures, k)?)
+            crate::fighters::soldier(&part(&lists, 3 + l)?, &bank, &common, &part(&models, k)?, &part(&pictures, k)?)
                 .with_context(|| format!("soldier {k}"))?;
         out(&format!("t4/force/soldier_{k}.glb"), &glb)?;
         out(&format!("t4/force/soldier_{k}.channels"), &channels)?;
@@ -650,15 +657,16 @@ mod tests {
         }
     }
 
-    /// `T4_DISC=… cargo test --release soldier_models`: the five soldiers' models parse, every vertex on the
+    /// `T4_DISC=… cargo test --release soldier_models`: the six soldiers' models parse, every vertex on the
     /// fighters' bones with weights summing to 1, the first soldier's mesh 260 strips (its VIF stream's, its last tag an empty end).
     #[test]
     fn soldier_models() -> Result<()> {
         let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
         let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
         let mut a = Archive::open(disc.data()?)?;
-        let body = a.read(a.release.entry(ARENA_FILE + 4 * 12))?;
+        let body = a.read(a.release.entry(ARENA_FILE + 4 * FANATIC_STAGE))?;
         let models = crate::pack::parts(&body).and_then(|p| crate::pack::parts(p.first()?)).context("part 0")?;
+        assert!(models.get(SOLDIERS).is_some_and(|m| m.is_empty()));
         for (k, m) in models.iter().enumerate().take(SOLDIERS) {
             let model = crate::chr::parse_force(m).with_context(|| format!("soldier {k}"))?;
             assert_eq!(model.bones.len(), 21);
