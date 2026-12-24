@@ -27,6 +27,7 @@
 //!                             them (the rules' own pose: `export_motion::locals`)
 //! assets/t4/fighters/NN_K.glb costume K's model alone (its clips are NN.glb's)
 //! assets/t4/sound/se.json             the global SE by id: {id: [path, volume]}
+//! assets/t4/sound/select_K.flac      the announcer as the character select opens (SE 0x118 + K)
 //! assets/t4/sound/fx/EEEE_OOOOOO.flac   a sound of DATA.BIN entry EEEE at byte OOOOOO (the global SE, entry 3;
 //!                             the fighters' EE / IOP voice banks, entries 324 / 325 + 6 s)
 //! ```
@@ -136,6 +137,24 @@ pub fn export(
         }
         table.insert(id.to_string(), json!([file, vol]));
     }
+    // (the announcer as the character select opens, 0x225D60: SE 0x1118, 0x1119 in PRACTICE and TRAINING, 0x111A in
+    // TEKKEN FORCE, descriptors 27-29, a file each)
+    for k in 0..3u16 {
+        let id = 0x118 + k;
+        let (Some((off, rate, vol)), Ok(bank)) =
+            (info.se(27 + usize::from(k), id), a.read(rel.entry(SELECT_VOICES + k)))
+        else {
+            continue;
+        };
+        let pcm = crate::pack::guarded("a sound", || crate::fighter_snd::clip(&bank, off as usize, None))?;
+        let Some(pcm) = pcm.filter(|p| !p.is_empty()) else { continue };
+        let file = format!("t4/sound/select_{k}.flac");
+        out(
+            &file,
+            &ok_converter_common::psx::flac(&ok_converter_common::psx::Pcm { rate, channels: 1, samples: pcm })?,
+        )?;
+        table.insert(id.to_string(), json!([file, vol]));
+    }
     out("t4/sound/se.json", &serde_json::to_vec(&table)?)?;
     Ok(list)
 }
@@ -170,6 +189,8 @@ fn hands(a: &mut Archive, id: u16) -> Option<Value> {
 
 /// The global SE bank (descriptor 0).
 const SE_FILE: u16 = 3;
+/// The first of the character select's three spoken lines.
+const SELECT_VOICES: u16 = 0xF3;
 
 /// Slot `s`'s move sounds (commands 0xb9-0xbc of block 7, as fighter_snd.rs's `resolve` reads the round moves'): 0xbc
 /// a voice of its IOP bank n + 2 (22043 Hz), 0xba / 0xbb nibble 2-4 a line of its (0xbb: the opponent's) list, nibble 5
@@ -465,4 +486,38 @@ fn physics(body: &[u8], model: &crate::chr::Model, n: usize, secs: &Sections) ->
     let rest: Vec<[f32; 3]> = model.bones.iter().skip(model.first_attach).map(|b| b.r).collect();
     let cloth = crate::cloth::parse(sec(n + 9), sec(n + 12)).map(|c| c.json);
     json!({"first": model.first_attach, "attach": attach, "chains": chains, "shapes": shapes, "lists": lists, "rest": rest, "cloth": cloth})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `T4_DISC=... cargo test --release select_voices`: the select's three lines are the files their descriptors size.
+    #[test]
+    fn select_voices() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let info = crate::fighter_snd::info(&a.elf, a.release);
+        for (k, seconds) in [(0u16, 3.2), (1, 1.9), (2, 1.4)] {
+            let (off, rate, _) = info.se(27 + usize::from(k), 0x118 + k).context("no line")?;
+            let bank = a.read(a.release.entry(SELECT_VOICES + k))?;
+            let pcm = crate::fighter_snd::clip(&bank, off as usize, None).context("no clip")?;
+            let t = pcm.len() as f32 / rate as f32;
+            assert!((t - seconds).abs() < 0.3 && pcm.iter().any(|s| s.unsigned_abs() > 4000), "line {k}: {t} s");
+        }
+        Ok(())
+    }
+
+    /// `T4_DISC=... cargo test --release force_page`: file 13 holds TEKKEN FORCE's HOW TO PLAY page's two texts.
+    #[test]
+    fn force_page() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let m = crate::menu::messages(&a.read(13)?);
+        println!("{m:#?}");
+        assert!(m.len() >= 2 && m.iter().take(2).all(|t| t.to_lowercase().contains("target")), "{m:?}");
+        Ok(())
+    }
 }

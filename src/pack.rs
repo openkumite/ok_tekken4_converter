@@ -943,6 +943,11 @@ fn front(
         "command_messages".into(),
         guarded("the command list's help texts", || crate::menu::messages(&a.read(12).unwrap_or_default()))?.into(),
     );
+    // (TEKKEN FORCE's HOW TO PLAY page: file 13, 0 beside its pad's picture, 1 under it)
+    doc.insert(
+        "force_messages".into(),
+        guarded("TEKKEN FORCE's help page", || crate::menu::messages(&a.read(13).unwrap_or_default()))?.into(),
+    );
     // the VS screen
     let mut vs = serde_json::Map::new();
     for (key, id) in [("pictures", 532u16), ("portraits", 247)] {
