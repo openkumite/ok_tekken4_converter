@@ -14,6 +14,7 @@
 //!                             in NN.channels}},
 //!                             "rows": [{"name", "command", "icons": the command as drawn (0xF0 xx its pictures),
 //!                             "type" (+0x32: 0 a move, 5 a follow-up, 6 a header; others hidden), "demo": pads,
+//!                             "pick" (+0x34: how DEFENCE plays it, 0 never), "plays": its demos' records and frames,
 //!                             "moves": the move indices it enters}],
 //!                             "rounds": the round chains (movelist.rs `rounds`: intro, win, ... with their odds),
 //!                             "training": TRAINING's drills and the rows' move patterns (movelist.rs `training`),
@@ -288,7 +289,7 @@ fn fighter(a: &mut Archive, s: u16, common: &[u8]) -> Result<(Vec<u8>, Value, Ve
         .enumerate()
         .map(|(i, r)| {
             let (icons, kind) = raw.get(i).map_or((String::new(), 0), |x| (x.1.clone(), x.2));
-            json!({"name": r.name, "command": r.command, "icons": icons, "type": kind, "demo": r.demo, "moves": r.moves.iter().map(|m| m.index).collect::<Vec<_>>()})
+            json!({"name": r.name, "command": r.command, "icons": icons, "type": kind, "demo": r.demo, "pick": r.pick, "plays": r.plays, "moves": r.moves.iter().map(|m| m.index).collect::<Vec<_>>()})
         })
         .collect();
     Ok((
