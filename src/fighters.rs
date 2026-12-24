@@ -26,6 +26,7 @@
 //!                             (the first the fighter's own; null for never), "scale"}]}
 //! assets/t4/fighters/NN.channels  every motion's frames, each its 69 channels (i16 LE), as `motion::sample` gives
 //!                             them (the rules' own pose: `export_motion::locals`)
+//! assets/t4/fighters/dummy.*  the dummy's moves in a COMMAND LIST demonstration (json and channels, no model)
 //! assets/t4/fighters/NN_K.glb costume K's model alone (its clips are NN.glb's)
 //! assets/t4/sound/se.json             the global SE by id: {id: [path, volume]}
 //! assets/t4/sound/select_K.flac      the announcer as the character select opens (SE 0x118 + K)
@@ -42,6 +43,8 @@ pub(crate) const CHARACTERS: u16 = 19;
 /// A move list's file and its fighter's own motion bank and model, of slot s: + 6 s (NTSC; `Release::entry`).
 const LIST_FILE: u16 = 320;
 pub(crate) const COMMON_BANK: u16 = 19;
+/// The dummy's move list, its motion bank after it (PAL 66 / 67; the common bank's resource 0x39, theirs 0x3A / 0x3B).
+const DUMMY_LIST: u16 = 21;
 
 /// Writes every fighter (`out(path, bytes)`, paths in `assets/`) and gives the manifest's list: `{"id", "name",
 /// "file", "moves"}` each.
@@ -121,6 +124,14 @@ pub fn export(
             file.len() / 1024
         ));
         list.push(json!({"id": c, "name": name, "file": format!("t4/fighters/{c:02}.glb"), "moves": format!("t4/fighters/{c:02}.json")}));
+    }
+    // (the NTSC-U numbers are by the common bank's: without the files the demonstrations are the fighter's own dummy's)
+    match dummy(a, &common) {
+        Ok((data, channels)) => {
+            out("t4/fighters/dummy.json", &serde_json::to_vec(&data)?)?;
+            out("t4/fighters/dummy.channels", &channels)?;
+        }
+        Err(e) => log(&format!("[t4] the dummy's moves: {e:#}")),
     }
     // the global SE by id (the moves' sound lists, 0x226318, play them by id)
     let mut table = serde_json::Map::new();
@@ -338,7 +349,22 @@ fn animated(
     model: &crate::chr::Model,
     glb: &mut dyn FnMut(More) -> Result<Vec<u8>>,
 ) -> Result<(Vec<u8>, Value, Vec<u8>)> {
-    // every motion word the moves name, each a clip of its frames
+    let (clips, motions, channels) = motions(tables, own, common);
+    let bones = model.bones.clone();
+    let glb = glb(&mut |b, base| {
+        for (w, frames) in &clips {
+            export_motion::clip(b, base, &bones, bones.len().min(21), frames, 60.0, &w.to_string());
+        }
+    })?;
+    Ok((glb, motions, channels))
+}
+
+/// A motion word's frames as a clip takes them.
+type Clip = (u32, Vec<[i16; motion::CHANNELS]>);
+
+/// Every motion word the move `tables` name (from `own` or `common`, as [`animated`]): its clip's frames, the motions'
+/// data and channels.
+fn motions(tables: &Value, own: &[u8], common: &[u8]) -> (Vec<Clip>, Value, Vec<u8>) {
     let words: std::collections::BTreeSet<u32> = (tables.get("moves").and_then(Value::as_array).into_iter().flatten())
         .filter_map(|m| m.get(0)?.as_u64())
         .map(|w| w as u32 & 0xFFFF)
@@ -376,13 +402,25 @@ fn animated(
         );
         clips.push((w, frames));
     }
-    let bones = model.bones.clone();
-    let glb = glb(&mut |b, base| {
-        for (w, frames) in &clips {
-            export_motion::clip(b, base, &bones, bones.len().min(21), frames, 60.0, &w.to_string());
-        }
-    })?;
-    Ok((glb, motions.into(), channels))
+    (clips, motions.into(), channels)
+}
+
+/// The dummy's own list (0x206648, 51 moves on the common bank and its own): what a COMMAND LIST row's demonstration has
+/// the dummy play in place of its fighter's. Its data and channels; it has no model of its own.
+fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Value, Vec<u8>)> {
+    let rel = a.release;
+    let list = a.read(rel.entry(DUMMY_LIST))?;
+    let tables = moves::tables(&crate::movelist::stored(&list)).context("not a move list")?;
+    // (a container padded past its last section, which `container::parse` turns down: the first of its (offset, size)s)
+    let file = a.read_keyed(rel.entry(DUMMY_LIST + 1))?;
+    let word = |o: usize| Some(u32::from_le_bytes(file.get(o..o + 4)?.try_into().ok()?) as usize);
+    let own = word(4).zip(word(8)).and_then(|(at, n)| file.get(at..at.checked_add(n)?));
+    let own = own.filter(|b| motion::parse_bank(b).is_some()).context("not a motion bank")?;
+    let (_, motions, channels) = motions(&tables, own, common);
+    Ok((
+        json!({"name": "DUMMY", "character": 19, "scale": 100.0, "moves": tables, "motions": motions, "rows": []}),
+        channels,
+    ))
 }
 
 /// Slot `s`'s model file, its model, the model's section and the file's sections' ranges.
@@ -492,6 +530,26 @@ fn physics(body: &[u8], model: &crate::chr::Model, n: usize, secs: &Sections) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `T4_DISC=... cargo test --release dummys_moves`: the dummy's list as PCSX2 has it in PRACTICE (0x5CD800): 51 moves, its first the common bank's stance, 21 its own.
+    #[test]
+    fn dummys_moves() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let rel = a.release;
+        let common = moves::motion_bank(&mut a, rel.entry(COMMON_BANK))?;
+        let (data, channels) = dummy(&mut a, &common)?;
+        let moves = data.pointer("/moves/moves").and_then(Value::as_array).context("no moves")?;
+        let word = |m: usize| moves.get(m)?.get(0)?.as_u64().map(|w| w & 0xC000);
+        assert_eq!((moves.len(), word(0), word(21)), (51, Some(0x8000), Some(0x4000)));
+        let motions = data.get("motions").and_then(Value::as_object).context("no motions")?;
+        let named: std::collections::BTreeSet<_> =
+            moves.iter().filter_map(|m| m.get(0)?.as_u64()).map(|w| w & 0xFFFF).collect();
+        assert_eq!(motions.len(), named.len(), "a motion missing");
+        assert!(!channels.is_empty());
+        Ok(())
+    }
 
     /// `T4_DISC=... cargo test --release select_voices`: the select's three lines are the files their descriptors size.
     #[test]

@@ -41,7 +41,7 @@ impl Release {
             (Release::Pal, 2 | 3) => ntsc + 1,
             (Release::Pal, 5) => 6,
             // (the common motion bank: the languages' files come before it)
-            (Release::Pal, 19) => 64,
+            (Release::Pal, 19 | 21 | 22) => ntsc + 45,
             // (the movies)
             (Release::Pal, 48..=75) => ntsc + 129,
             (Release::Pal, 272..=1059) => ntsc + 289,
