@@ -276,9 +276,10 @@ CLUT) uploads to one address, e.g. HON-MARU's and Stage P's 32 torch-flame frame
 bank holds one of them (HON-MARU: frame 20), so every material whose texels equal a frame gets all frames as extra
 glTF textures (`extras.ps2_frames`, `extras.ps2_fps` = 30, unmeasured) and the gallery flips them.
 ARENA streams pictures into resident textures instead (`arena::STREAMS`, format 38): its bank's section 11 holds
-100 crowd rows (128x64) and 129 cage flicker pictures (64x64), all 8-bit at DBP 0; the game sends one to each of
+100 crowd rows (128x64) and 129 flame pictures (64x64), all 8-bit at DBP 0; the game sends one to each of
 two buffers per sequence every two frames (30 a second, measured on PCSX2), so those materials get the sequence
-from the picture each shows at the fight's start.
+from the picture each shows at the fight's start. The flames go to x 64 of their buffers (TRXPOS in a GS dump):
+x 0 holds the lamps that the metal floor reflects, which stay still.
 Runtime objects: node table entries with an object id (u16 +0x9c) and slot (u16 +0x9e) form 18-slot rigs the game
 moves from code (identity transforms in the file). BUILDING has two helicopters, Stage N one (slot 6 tail rotor,
 10 main rotor, 14 body, 16/17 searchlight); they used to sit stacked at the stage origin under the skylight.
