@@ -443,7 +443,7 @@ pub(crate) fn placed(glb: &[u8], m: [f32; 16], extras: &serde_json::Map<String, 
     Some(out)
 }
 
-/// An arena's breakable objects (`t4_breaks`, breaks.rs): each record's id, place (`place_mm`), script keys and quads
+/// An arena's breakable objects (`t4_breaks`, breaks.rs): each record's id, its object's id and lock, place (`place_mm`), script keys and quads
 /// (indices in `t4_quads`, and in `t4_walls` those `standing`), the nodes that start hidden (+0x60 & 0x800 of those the
 /// scripts and debris name), the debris models and kinds; None without records or hidden nodes.
 #[allow(clippy::too_many_arguments)]
@@ -487,7 +487,7 @@ pub(crate) fn t4_breaks(
                 (Some(g), Some(without)) => walls::freed(g, &without, [at[0], at[2]], 3.0),
                 _ => vec![],
             };
-            json!({"id": b.id, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls, "cells": cells})
+            json!({"id": b.id, "object": b.object, "locked": b.locked, "at": place_mm.point(b.place), "z": place_m.dir(b.z), "keys": b.keys, "quads": b.quads, "walls": walls, "cells": cells})
         })
         .collect();
     // (the debris models the scripts' effects 100 and over throw out: each one's id and nodes (id, place less

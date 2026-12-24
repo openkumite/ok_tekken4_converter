@@ -10,7 +10,9 @@
 //!   its quads out of the walls).
 //! - MHO: +0x34 count, +0x38 offset of the 0x60-byte objects: +0x40 type (3 a wall: its record at +0x44, the quads'
 //!   count at +0x10 and the quads at +0x20; 9 a pillar: the count at +0, the quads at +0x10), +0x58 the POS record's id
-//!   that breaks with it (-1 none; 0x20B430).
+//!   that breaks with it (-1 none; 0x20B430), +0x48 i16 id TEKKEN FORCE's events name it by (-1 none). +0x3C count,
+//!   +0x40 offset of the 0x80-byte moving objects, the same fields: those with an id start locked, no hit breaking them
+//!   till an event lets it (0x20B660 lists them with 1, 0x20B310 -> the script's +0x1D).
 //! - POS +0x60 count, +0x64 offset of the debris models (0x209B98): a 0x60-byte place, then `{u32 model, count, count x
 //!   node id}`.
 //!
@@ -21,9 +23,12 @@ use crate::u32le;
 use std::collections::BTreeSet;
 
 /// A breakable object: its record's id, place (arena space, mm) and z axis (the way its effects go out: 0x20D9E0),
-/// its script's keys (`[command, value]`), the indices of its quads in [`crate::walls::quads`].
+/// its script's keys (`[command, value]`), the indices of its quads in [`crate::walls::quads`], the id TEKKEN FORCE's
+/// events name its object by and whether it starts locked.
 pub struct Break {
     pub id: u32,
+    pub object: Option<i16>,
+    pub locked: bool,
     pub place: [f32; 3],
     pub z: [f32; 3],
     pub keys: Vec<Vec<[u32; 2]>>,
@@ -65,17 +70,21 @@ pub fn breaks(body: &[u8], sections: &[crate::container::Section], mho: &[u8]) -
     let u = |o: usize| u32le(mho, o).unwrap_or(0) as usize;
     // (the quads' places in the MHO: their indices; each object's first quad and count, and its record)
     let at: Vec<usize> = crate::walls::quads_at(mho).into_iter().map(|q| q.1).collect();
-    let objects: Vec<(usize, usize, u32)> = (0..u(0x34).min(0x10000))
-        .map(|k| u(0x38) + 0x60 * k)
-        .filter(|&o| o + 0x60 <= mho.len() && u32le(mho, o + 0x58).is_some_and(|id| id != u32::MAX))
-        .filter_map(|o| {
+    let still = (0..u(0x34).min(0x10000)).map(|k| (u(0x38) + 0x60 * k, 0x60, false));
+    let moving = (0..u(0x3C).min(256)).map(|k| (u(0x40) + 0x80 * k, 0x80, true));
+    let objects: Vec<(usize, usize, u32, Option<i16>, bool)> = still
+        .chain(moving)
+        .filter(|&(o, size, _)| o + size <= mho.len())
+        .filter_map(|(o, _, moving)| {
+            let rec = u32le(mho, o + 0x58).filter(|&id| id != u32::MAX)?;
             let d = u(o + 0x44);
             let (first, count) = match u(o + 0x40) {
                 3 => (d + 0x20, u(d + 0x10)),
                 9 => (d + 0x10, u(d)),
                 _ => return None,
             };
-            Some((first, count, u32le(mho, o + 0x58)?))
+            let id = Some(u(o + 0x48) as u16 as i16).filter(|&id| id != -1);
+            Some((first, count, rec, id, moving && id.is_some()))
         })
         .collect();
     let mut out = vec![];
@@ -89,15 +98,18 @@ pub fn breaks(body: &[u8], sections: &[crate::container::Section], mho: &[u8]) -
                 continue;
             };
             let quads: Vec<usize> = (objects.iter().filter(|o| o.2 == id))
-                .flat_map(|&(first, count, _)| {
+                .flat_map(|&(first, count, ..)| {
                     (0..count.min(64))
                         .filter_map(|q| at.iter().position(|&a| a == first + 0x50 * q))
                         .collect::<Vec<_>>()
                 })
                 .collect();
             if !quads.is_empty() {
+                let of = objects.iter().find(|o| o.2 == id);
                 out.push(Break {
                     id,
+                    object: of.and_then(|o| o.3),
+                    locked: of.is_some_and(|o| o.4),
                     place: [f(r + 0x30), f(r + 0x34), f(r + 0x38)],
                     z: [f(r + 0x20), f(r + 0x24), f(r + 0x28)],
                     keys: keys.clone(),
