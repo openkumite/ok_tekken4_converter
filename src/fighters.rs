@@ -45,6 +45,10 @@ const LIST_FILE: u16 = 320;
 pub(crate) const COMMON_BANK: u16 = 19;
 /// The dummy's move list, its motion bank after it (PAL 66 / 67; the common bank's resource 0x39, theirs 0x3A / 0x3B).
 const DUMMY_LIST: u16 = 21;
+/// The mannequin the dummy is drawn as (PAL 1163, 0x20DEF0) and the floor tile of the room the demonstrations play in
+/// (PAL 1385, 0x20E0A0).
+const DUMMY_MODEL: u16 = 874;
+const ROOM_FLOOR: u16 = 1096;
 
 /// Writes every fighter (`out(path, bytes)`, paths in `assets/`) and gives the manifest's list: `{"id", "name",
 /// "file", "moves"}` each.
@@ -132,6 +136,13 @@ pub fn export(
             out("t4/fighters/dummy.channels", &channels)?;
         }
         Err(e) => log(&format!("[t4] the dummy's moves: {e:#}")),
+    }
+    match room(a) {
+        Ok((model, floor)) => {
+            out("t4/fighters/dummy.glb", &model)?;
+            out("t4/room_floor.png", &floor)?;
+        }
+        Err(e) => log(&format!("[t4] the demonstrations' room: {e:#}")),
     }
     // the global SE by id (the moves' sound lists, 0x226318, play them by id)
     let mut table = serde_json::Map::new();
@@ -406,7 +417,7 @@ fn motions(tables: &Value, own: &[u8], common: &[u8]) -> (Vec<Clip>, Value, Vec<
 }
 
 /// The dummy's own list (0x206648, 51 moves on the common bank and its own): what a COMMAND LIST row's demonstration has
-/// the dummy play in place of its fighter's. Its data and channels; it has no model of its own.
+/// the dummy play in place of its fighter's. Its data and channels.
 fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Value, Vec<u8>)> {
     let rel = a.release;
     let list = a.read(rel.entry(DUMMY_LIST))?;
@@ -423,10 +434,25 @@ fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Value, Vec<u8>)> {
     ))
 }
 
+/// The room a COMMAND LIST row's demonstration plays in: the mannequin's glb and the floor tile's png.
+fn room(a: &mut Archive) -> Result<(Vec<u8>, Vec<u8>)> {
+    let rel = a.release;
+    let (body, model, n, secs) = model_in(a, rel.entry(DUMMY_MODEL))?;
+    let glb = model_glb(&body, &model, n, &secs, &mut |_, _| {})?;
+    let tile = a.read_keyed(rel.entry(ROOM_FLOOR))?;
+    let tile = crate::tim2::scan(&tile).into_iter().next().context("no floor tile")?;
+    Ok((glb, crate::gltf::png_bytes(tile.width, tile.height, &tile.rgba)))
+}
+
 /// Slot `s`'s model file, its model, the model's section and the file's sections' ranges.
 pub(crate) type Sections = Vec<std::ops::Range<usize>>;
 pub(crate) fn model_of(a: &mut Archive, s: u16) -> Result<(Vec<u8>, crate::chr::Model, usize, Sections)> {
     let id = a.release.entry(LIST_FILE + 2 + 6 * s);
+    model_in(a, id)
+}
+
+/// File `id`'s model, as [`model_of`].
+fn model_in(a: &mut Archive, id: u16) -> Result<(Vec<u8>, crate::chr::Model, usize, Sections)> {
     let body = a.read(id)?;
     // (parse reads the keyed header: key a copy again)
     let mut k = body.clone();
@@ -548,6 +574,23 @@ mod tests {
             moves.iter().filter_map(|m| m.get(0)?.as_u64()).map(|w| w & 0xFFFF).collect();
         assert_eq!(motions.len(), named.len(), "a motion missing");
         assert!(!channels.is_empty());
+        Ok(())
+    }
+
+    /// `T4_DISC=... cargo test --release demo_room`: the mannequin (a model of the fighters' bones, no more) and the
+    /// floor's 64 x 64 tile.
+    #[test]
+    fn demo_room() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let id = a.release.entry(DUMMY_MODEL);
+        let (_, model, ..) = model_in(&mut a, id)?;
+        assert_eq!((model.bones.len(), model.first_attach, model.scale), (110, 110, 100.0));
+        let (glb, png) = room(&mut a)?;
+        assert!(glb.starts_with(b"glTF"));
+        // (a png's IHDR: its width and height)
+        assert_eq!(png.get(16..24), Some(&[0, 0, 0, 64, 0, 0, 0, 64][..]));
         Ok(())
     }
 
