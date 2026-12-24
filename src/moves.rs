@@ -38,6 +38,10 @@ pub struct Row {
     pub moves: Vec<Move>,
     /// Its demonstration: the pad (PS2 bits, P1's side) each frame.
     pub demo: Vec<u16>,
+    /// Its +0x34, how PRACTICE's DEFENCE plays it (0x1AE1D8): 0 never, 2 and 4 its second play, 3 and 4 until it ends.
+    pub pick: u16,
+    /// `demo`'s plays ([`List::plays`]).
+    pub plays: Vec<[u16; 8]>,
     /// The moves whose attack touched the dummy (0x1A5C08), in order, with the damage dealt (0x1A4A18).
     pub hits: Vec<(u32, u32, u16)>,
     /// Per frame: my move, the dummy's move, the distance +0x20C (mm).
@@ -77,7 +81,8 @@ pub fn command_rows(
             l.0.get(r..r + 0x38)?;
             let demo = l.demo(l.h(r + 0x28)?, l.h(r + 0x2A)?);
             let (name, command) = (l.text(l.u(r + 4)?), glyphs(&l.text(l.u(r + 0x10)?)));
-            Some(Fight::new(&l, character, [&shape; 2], start(i)).play(&demo, 0, name, command))
+            let row = Fight::new(&l, character, [&shape; 2], start(i)).play(&demo, 0, name, command);
+            Some(Row { pick: l.h(r + 0x34)?, plays: l.plays(l.h(r + 0x28)?, l.h(r + 0x2A)?), ..row })
         })
         .collect()
 }
@@ -294,20 +299,33 @@ impl List {
     /// The demonstration of a row: `count` demos from block 12 at `first` (indices into block 13: +0x0E steps,
     /// +0x10 first step in block 14; a step is u16 pad bits, u8 frames, u8 flags), as pad states one per frame.
     fn demo(&self, first: u16, count: u16) -> Vec<u16> {
-        let mut out = Vec::new();
-        if first == 0xFFFF {
-            return out;
-        }
-        for k in 0..count as usize {
-            let Some(d) = self.rec(12, first as usize + k, 2).and_then(|o| self.h(o)) else { break };
-            let Some(o) = self.rec(13, d as usize, 20) else { break };
-            let (n, s) = (self.h(o + 0x0E).unwrap_or(0) as usize, self.u(o + 0x10).unwrap_or(0) as usize);
-            for q in s..s + n.min(1000) {
-                let Some(x) = self.rec(14, q, 4).and_then(|o| self.u(o)) else { break };
-                out.extend(std::iter::repeat_n(x as u16, ((x >> 16) & 0xFF) as usize));
-            }
-        }
-        out
+        self.demos(first, count).flat_map(|o| self.steps(o)).collect()
+    }
+
+    /// Each of a row's demos' block 13 record (0x1AA600: +0x00 the other fighter's behaviour, +0x02 how far apart they
+    /// start in mm, +0x04 .. +0x0C) and its frames in `demo`.
+    fn plays(&self, first: u16, count: u16) -> Vec<[u16; 8]> {
+        let play = |o: usize| {
+            std::array::from_fn(|k| if k == 7 { self.steps(o).count() as u16 } else { self.h(o + 2 * k).unwrap_or(0) })
+        };
+        self.demos(first, count).map(play).collect()
+    }
+
+    /// A row's demos' block 13 records.
+    fn demos(&self, first: u16, count: u16) -> impl Iterator<Item = usize> + '_ {
+        let count = if first == 0xFFFF { 0 } else { usize::from(count) };
+        (0..count).map_while(move |k| {
+            let d = self.rec(12, usize::from(first) + k, 2).and_then(|o| self.h(o))?;
+            self.rec(13, usize::from(d), 20)
+        })
+    }
+
+    /// A demo's pad each frame.
+    fn steps(&self, o: usize) -> impl Iterator<Item = u16> + '_ {
+        let (n, s) = (usize::from(self.h(o + 0x0E).unwrap_or(0)), self.u(o + 0x10).unwrap_or(0) as usize);
+        (s..s + n.min(1000))
+            .map_while(|q| self.rec(14, q, 4).and_then(|o| self.u(o)))
+            .flat_map(|x| std::iter::repeat_n(x as u16, ((x >> 16) & 0xFF) as usize))
     }
 }
 
@@ -3570,7 +3588,7 @@ impl<'a> Fight<'a> {
                 );
             }
         }
-        Row { name, command, moves: out, hits: self.hits, frames, demo: pads.to_vec() }
+        Row { name, command, moves: out, hits: self.hits, frames, demo: pads.to_vec(), pick: 0, plays: Vec::new() }
     }
 
     /// One game frame (0x19ABE0): the volumes' starts (0x1B4DB8), the move steps (0x1A6B50), the timed effects, the
