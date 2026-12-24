@@ -246,8 +246,11 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
             secs.get(n).and_then(|s| body.get(s.offset as usize..(s.offset as usize).checked_add(s.size as usize)?))
         };
         let name = format!("Force stage {}", v - 11);
+        // (its rigs' moves and motions, the two files before it: stage 2's helicopter hovers by them)
+        let (moves, motions) = (a.read(id - 2)?, a.read(id - 1)?);
+        let rig = Some((&*moves, &*motions, usize::from(v)));
         let (glb, _, _) = crate::pack::guarded(&name, || {
-            arena::export(&body, &secs, 8, usize::from(v), None, None, &format!("stage_{id:04}_08"))
+            arena::export(&body, &secs, 8, usize::from(v), None, rig, &format!("stage_{id:04}_08"))
         })?
         .with_context(|| format!("file {id}: no arena model"))?;
         let (areas, points) = sec(13).and_then(places).with_context(|| format!("file {id}: no Force places"))?;
