@@ -544,6 +544,18 @@ pub(crate) fn fighter_light(doc: &Value, at: [f32; 3], place: &Place) -> Value {
     json!({"ambient": ambient, "lights": lights, "shadow_dir": doc["shadow_dir"].as_array().map(|d| place.dir([0, 1, 2].map(|k| d.get(k).and_then(Value::as_f64).unwrap_or(0.0) as f32))), "shadow_alpha": doc["shadow_alpha"]})
 }
 
+/// The crowd's light (LIGHT's group 3), its directions turned by `place`; None where an arena has none.
+fn crowd_light(doc: &Value, place: &Place) -> Option<Value> {
+    let lights: Vec<Value> = (doc.pointer("/crowd/lights")?.as_array()?.iter())
+        .map(|l| {
+            let dir =
+                ["/dir/0", "/dir/1", "/dir/2"].map(|k| l.pointer(k).and_then(Value::as_f64).unwrap_or(0.0) as f32);
+            json!({"dir": place.dir(dir), "rgb": l.get("rgb")})
+        })
+        .collect();
+    Some(json!({"ambient": doc.pointer("/crowd/ambient")?, "lights": lights}))
+}
+
 pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
     let out = ctx.out;
     let mut a = Archive::open(src)?;
@@ -696,14 +708,14 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         {
             extras.insert("t4_breaks".into(), b);
         }
-        let light = sec(2).and_then(|s| {
-            let doc = stage_light::decode(
+        let doc = sec(2).and_then(|s| {
+            stage_light::decode(
                 s,
                 stage_light::darkness(&a.elf, *v as usize, rel),
                 stage_light::water_fade(&a.elf, *v as usize, rel),
-            )?;
-            Some(fighter_light(&doc, base, &place_m))
+            )
         });
+        let light = doc.as_ref().map(|doc| fighter_light(doc, base, &place_m));
         if let Some(l) = &light {
             extras.insert("fighter_light".into(), l.clone());
         }
@@ -765,6 +777,9 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         }
         if let Some(p) = people {
             entry.insert("people".into(), p);
+            if let Some(l) = doc.as_ref().and_then(|doc| crowd_light(doc, &place_m)) {
+                entry.insert("crowd_light".into(), l);
+            }
         }
         // its song: the stage table's, STATUE's the first of its random pool
         // shortcut: STATUE plays one song of its pool (the PS2 picks one of 19 each match); upgrade: the pool in the pack
@@ -1257,6 +1272,34 @@ mod tests {
         let amb = l["ambient"][0].as_f64().unwrap_or(0.0);
         assert!((amb - 90.0).abs() < 0.1, "{amb}");
         assert_eq!(l["lights"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release a_crowd_has`: LIGHT has a group 3 where the executable's table
+    /// (0x2C6D80) lights the crowd by it, the five arenas with people.
+    #[test]
+    fn a_crowd_has_its_own_light() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        for v in [0, 2, 4, 5, 8] {
+            let id = a.release.entry(ARENA_FILE + 4 * v);
+            let body = a.read(id)?;
+            let mut keyed = body.clone();
+            container::unkey(&mut keyed, id);
+            let secs = container::parse(&keyed, id).context("not an arena")?;
+            let s = secs
+                .get(2)
+                .and_then(|s| body.get(s.offset as usize..(s.offset + s.size) as usize))
+                .context("no LIGHT")?;
+            let doc = stage_light::decode(s, None, None).context("not a LIGHT section")?;
+            let l = crowd_light(&doc, &Place { base: [0.0; 3], cos: 1.0, sin: 0.0 })
+                .with_context(|| format!("arena {v}"))?;
+            assert_eq!(l["lights"].as_array().map(Vec::len), Some(3), "arena {v}: {l}");
+            if v == 0 {
+                assert_eq!(l["ambient"][2].as_f64().map(f64::round), Some(58.0));
+            }
+        }
+        Ok(())
     }
 
     /// `T4_DISC=<Tekken 4 Europe image> cargo test --release starts_effects`: Laboratory starts its 12 steam vents (kind

@@ -27,7 +27,7 @@ The pack (format 40, `src/pack.rs`): `manifest.json` (`pack` "t4", `format`, `so
 polygons, `t4_walls`, the MHO walls standing at the fighters' height as segments with normals, `t4_breaks`, the breakable objects:
 each POS record's script, place and quads, the nodes that start hidden, the debris models (their nodes' places and turns), the
 stage's debris kinds and the arena's placing; the nodes the scripts show and hide carry `ps2_brk`:
-`src/breaks.rs`), its people (`stages/stage_2NN_pK.glb`, `stage_2NN_motions_K.glb`, the
+`src/breaks.rs`), its people and their light (`crowd_light`; `stages/stage_2NN_pK.glb`, `stage_2NN_motions_K.glb`, the
 entry's `people`), Tekken 4's wall reactions (`t4/walls.glb`: the common bank's wall hit, splat and slide motions
 as clips `t4wall_M` on Paul's skeleton, which OpenKumite turns onto Tekken Tag's fighters), ambient sounds, music (optional: `--skip=music`), stage select pictures, and the fighters for Tekken 4 as OpenKumite's main
 game (`t4/fighters/NN.glb`: the model with a clip per motion its moves play; `NN.json`: the move list's tables, the
