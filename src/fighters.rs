@@ -131,17 +131,15 @@ pub fn export(
     }
     // (the NTSC-U numbers are by the common bank's: without the files the demonstrations are the fighter's own dummy's)
     match dummy(a, &common) {
-        Ok((data, channels)) => {
+        Ok((model, data, channels)) => {
+            out("t4/fighters/dummy.glb", &model)?;
             out("t4/fighters/dummy.json", &serde_json::to_vec(&data)?)?;
             out("t4/fighters/dummy.channels", &channels)?;
         }
         Err(e) => log(&format!("[t4] the dummy's moves: {e:#}")),
     }
-    match room(a) {
-        Ok((model, floor)) => {
-            out("t4/fighters/dummy.glb", &model)?;
-            out("t4/room_floor.png", &floor)?;
-        }
+    match room_floor(a) {
+        Ok(floor) => out("t4/room_floor.png", &floor)?,
         Err(e) => log(&format!("[t4] the demonstrations' room: {e:#}")),
     }
     // the global SE by id (the moves' sound lists, 0x226318, play them by id)
@@ -416,9 +414,9 @@ fn motions(tables: &Value, own: &[u8], common: &[u8]) -> (Vec<Clip>, Value, Vec<
     (clips, motions.into(), channels)
 }
 
-/// The dummy's own list (0x206648, 51 moves on the common bank and its own): what a COMMAND LIST row's demonstration has
-/// the dummy play in place of its fighter's. Its data and channels.
-fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Value, Vec<u8>)> {
+/// The dummy's own list (0x206648, 51 moves on the common bank and its own) and the mannequin it is drawn as: what a
+/// COMMAND LIST row's demonstration has in place of the dummy's fighter. Its glb, data and channels.
+fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Vec<u8>, Value, Vec<u8>)> {
     let rel = a.release;
     let list = a.read(rel.entry(DUMMY_LIST))?;
     let tables = moves::tables(&crate::movelist::stored(&list)).context("not a move list")?;
@@ -427,21 +425,21 @@ fn dummy(a: &mut Archive, common: &[u8]) -> Result<(Value, Vec<u8>)> {
     let word = |o: usize| Some(u32::from_le_bytes(file.get(o..o + 4)?.try_into().ok()?) as usize);
     let own = word(4).zip(word(8)).and_then(|(at, n)| file.get(at..at.checked_add(n)?));
     let own = own.filter(|b| motion::parse_bank(b).is_some()).context("not a motion bank")?;
-    let (_, motions, channels) = motions(&tables, own, common);
+    let (body, model, n, secs) = model_in(a, rel.entry(DUMMY_MODEL))?;
+    let (glb, motions, channels) =
+        animated(&tables, own, common, &model, &mut |more| model_glb(&body, &model, n, &secs, more))?;
     Ok((
-        json!({"name": "DUMMY", "character": 19, "scale": 100.0, "moves": tables, "motions": motions, "rows": []}),
+        glb,
+        json!({"name": "DUMMY", "character": 19, "scale": model.scale, "moves": tables, "motions": motions, "rows": []}),
         channels,
     ))
 }
 
-/// The room a COMMAND LIST row's demonstration plays in: the mannequin's glb and the floor tile's png.
-fn room(a: &mut Archive) -> Result<(Vec<u8>, Vec<u8>)> {
-    let rel = a.release;
-    let (body, model, n, secs) = model_in(a, rel.entry(DUMMY_MODEL))?;
-    let glb = model_glb(&body, &model, n, &secs, &mut |_, _| {})?;
-    let tile = a.read_keyed(rel.entry(ROOM_FLOOR))?;
+/// The floor tile's png of the room a COMMAND LIST row's demonstration plays in.
+fn room_floor(a: &mut Archive) -> Result<Vec<u8>> {
+    let tile = a.read_keyed(a.release.entry(ROOM_FLOOR))?;
     let tile = crate::tim2::scan(&tile).into_iter().next().context("no floor tile")?;
-    Ok((glb, crate::gltf::png_bytes(tile.width, tile.height, &tile.rgba)))
+    Ok(crate::gltf::png_bytes(tile.width, tile.height, &tile.rgba))
 }
 
 /// Slot `s`'s model file, its model, the model's section and the file's sections' ranges.
@@ -565,7 +563,7 @@ mod tests {
         let mut a = Archive::open(disc.data()?)?;
         let rel = a.release;
         let common = moves::motion_bank(&mut a, rel.entry(COMMON_BANK))?;
-        let (data, channels) = dummy(&mut a, &common)?;
+        let (glb, data, channels) = dummy(&mut a, &common)?;
         let moves = data.pointer("/moves/moves").and_then(Value::as_array).context("no moves")?;
         let word = |m: usize| moves.get(m)?.get(0)?.as_u64().map(|w| w & 0xC000);
         assert_eq!((moves.len(), word(0), word(21)), (51, Some(0x8000), Some(0x4000)));
@@ -574,6 +572,10 @@ mod tests {
             moves.iter().filter_map(|m| m.get(0)?.as_u64()).map(|w| w & 0xFFFF).collect();
         assert_eq!(motions.len(), named.len(), "a motion missing");
         assert!(!channels.is_empty());
+        // (the mannequin carries a clip of each)
+        let len = u32::from_le_bytes(glb.get(12..16).context("no glb")?.try_into()?) as usize;
+        let doc: Value = serde_json::from_slice(glb.get(20..20 + len).context("no glb")?)?;
+        assert_eq!(doc.get("animations").and_then(Value::as_array).map(Vec::len), Some(motions.len()));
         Ok(())
     }
 
@@ -587,8 +589,7 @@ mod tests {
         let id = a.release.entry(DUMMY_MODEL);
         let (_, model, ..) = model_in(&mut a, id)?;
         assert_eq!((model.bones.len(), model.first_attach, model.scale), (110, 110, 100.0));
-        let (glb, png) = room(&mut a)?;
-        assert!(glb.starts_with(b"glTF"));
+        let png = room_floor(&mut a)?;
         // (a png's IHDR: its width and height)
         assert_eq!(png.get(16..24), Some(&[0, 0, 0, 64, 0, 0, 0, 64][..]));
         Ok(())
