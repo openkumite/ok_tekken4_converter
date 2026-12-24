@@ -131,10 +131,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut bld = Builder::default();
     // PS2 stages are pre-lit: lighting is baked into vertex colours, no dynamic lights.
     bld.unlit = true;
-    // Single-sided: VU1 culls back faces, and the facing is given by the authored
-    // normals. Checked against a PCSX2 GS dump on AIRPORT: for every game triangle
-    // matched to a batch (1515), "drawn" equals "front-facing when the strip triangle
-    // is oriented by its vertex normals"; the raw strip winding disagrees 20% of the time.
+    // Single-sided: VU1 culls back faces by the strip's winding and its header's start (stage::Batch::turned).
     bld.double_sided = false;
     let _ = (&sets, &texs);
     // Texture banks are split into sub-banks (u32 count, then (offset, size) pairs);
@@ -399,7 +396,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
                 let a = if dst_masked { 1.0 } else if (b.alpha >> 4) & 3 == 1 { ad } else { (c[3] as f32 / 128.0).min(1.0) * ad };
                 g.col.extend_from_slice(&[k(c[0]), k(c[1]), k(c[2]), a]);
             }
-            if crate::gltf::faces_away([pa, pb, pc], [b.nrm[a], b.nrm[c2], b.nrm[c]]) {
+            if b.turned {
                 g.idx.extend_from_slice(&[base + 1, base, base + 2]);
             } else {
                 g.idx.extend_from_slice(&[base, base + 1, base + 2]);

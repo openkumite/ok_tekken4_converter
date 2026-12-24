@@ -273,8 +273,7 @@ pub fn inv_rigid(m: &M4) -> M4 {
 }
 
 /// True when triangle (a, b, c) faces away from its vertices' summed normal,
-/// i.e. its winding should be flipped. GS triangle strips do not carry a
-/// consistent start parity, so winding is taken from the authored normals.
+/// i.e. its winding should be flipped (fighters; an arena's strips say it: stage::Batch::turned).
 pub fn faces_away(p: [[f32; 3]; 3], n: [[f32; 3]; 3]) -> bool {
     let u = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
     let v = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];

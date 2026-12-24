@@ -66,7 +66,7 @@ const SELECT_FILE: u16 = 113;
 /// The versus arenas: number, name, the select's pictures of their areas (file 113's parts), the area a versus
 /// fight takes (PCSX2), and whether Tekken Tag's camera sees it from P2's side (Jungle: from P1's it faces a grey
 /// haze card the PS2's camera has behind it).
-const ARENAS: [(u16, &str, std::ops::RangeInclusive<usize>, usize, bool); 12] = [
+const ARENAS: [(u16, &str, std::ops::RangeInclusive<usize>, usize, bool); 13] = [
     (0, "Airport", 1..=3, 0, false),
     (1, "Building", 4..=6, 1, false),
     (2, "Mall", 7..=9, 2, false),
@@ -79,7 +79,10 @@ const ARENAS: [(u16, &str, std::ops::RangeInclusive<usize>, usize, bool); 12] = 
     (9, "Arena", 19..=19, 0, false),
     (10, "Statue", 20..=21, 0, false),
     (16, "Hon-Maru", 22..=22, 0, false),
+    (FINAL, "Final Stage", 0..=0, 0, false),
 ];
+/// ARCADE's last (0x1E7240: against the boss), in no select: no pictures of its own.
+const FINAL: u16 = 11;
 /// The music streams' rate (t4conv's: the gallery's).
 const MUSIC_RATE: u32 = 44100;
 
@@ -590,7 +593,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
         };
         let (moves, banks) = (a.read(id - 2)?, a.read(id - 1)?);
         let game_name = names.get(*v as usize).cloned();
-        let (glb, _, camera) = guarded(name, || {
+        let (glb, _, mut camera) = guarded(name, || {
             arena::export(
                 &body,
                 &secs,
@@ -602,6 +605,10 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
             )
         })?
         .with_context(|| format!("file {id}: no arena model"))?;
+        // (an arena without records: the game's own spots, a metre either side of its middle)
+        if camera.areas.is_empty() {
+            camera.areas.push([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        }
         let pair =
             camera.areas.get(*start).or(camera.areas.first()).with_context(|| format!("file {id}: no start place"))?;
         let pair = if *flip { [pair[1], pair[0]] } else { *pair };
@@ -747,16 +754,21 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
             }
         }
         let mut files = vec![];
-        for (area, p) in pictures.clone().enumerate() {
+        for (area, p) in pictures.clone().enumerate().filter(|_| *v != FINAL) {
             let f = format!("pictures/t4/select_{v:02}_{area}.png");
             out.write(&format!("assets/{f}"), &picture(p)?)?;
             files.push(f);
         }
-        let name_picture = format!("pictures/t4/name_{v:02}.png");
-        out.write(&format!("assets/{name_picture}"), &picture(23 + k)?)?;
+        let name_picture = (*v != FINAL).then(|| format!("pictures/t4/name_{v:02}.png"));
+        if let Some(f) = &name_picture {
+            out.write(&format!("assets/{f}"), &picture(23 + k)?)?;
+        }
         let entry = json!({"id": v, "name": name, "file": file, "name_picture": name_picture, "pictures": files,
             "starts": camera.areas.len(), "start": start, "sounds": sound.get_mut("sounds").map(Value::take)});
         let mut entry = entry.as_object().cloned().unwrap_or_default();
+        if *v == FINAL {
+            entry.insert("select".into(), json!(false));
+        }
         // every fight area's start spots (POS records, 0x1A7760: P1 +0x30, P2 +0x90), Tekken Tag's place, mm: P1 x, z,
         // P2 x, z
         let spot = |p: [f32; 3]| place_mm.point(p.map(|v| v * 1000.0));
@@ -1339,6 +1351,39 @@ mod tests {
                 assert!(e.is_empty(), "{name}: {e:?}");
             }
         }
+        Ok(())
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release pool_bed`: every triangle of Mall's pool bed faces up (its
+    /// strips' header says which way they start: `stage::Batch::turned`; by their normals one was a hole).
+    #[test]
+    fn malls_pool_bed_has_no_hole() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let id = a.release.entry(ARENA_FILE + 4 * 2);
+        let body = a.read(id)?;
+        let mut keyed = body.clone();
+        container::unkey(&mut keyed, id);
+        let secs = container::parse(&keyed, id).context("not an arena")?;
+        let section = secs.iter().map(|s| &body[s.offset as usize..][..s.size as usize]);
+        let batches: Vec<_> = section.filter(|s| crate::stage::is_stage(s)).flat_map(crate::stage::parse).collect();
+        assert!(batches.iter().any(|b| b.turned) && batches.iter().any(|b| b.both));
+        // (the bed: flat strips at -7 to 0 mm, 4 to 10 m out)
+        let flat = |b: &&crate::stage::Batch| {
+            !b.both
+                && b.pos.iter().all(|p| (-8.0..=0.5).contains(&p[1]) && (4000.0..10000.0).contains(&p[0].hypot(p[2])))
+        };
+        let (mut up, mut down) = (0, 0);
+        for b in batches.iter().filter(flat) {
+            for (t, w) in b.pos.windows(3).enumerate() {
+                let y = (w[1][2] - w[0][2]) * (w[2][0] - w[0][0]) - (w[1][0] - w[0][0]) * (w[2][2] - w[0][2]);
+                if y != 0.0 {
+                    *(if (y > 0.0) == ((t % 2 == 1) == b.turned) { &mut up } else { &mut down }) += 1;
+                }
+            }
+        }
+        assert!(up >= 20 && down == 0, "{up} up, {down} down");
         Ok(())
     }
 

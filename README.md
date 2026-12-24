@@ -225,11 +225,11 @@ Cd x As, did nothing and their additive partner drew white streaks).
 Fog stages (PRIM.FGE set, e.g. JUNGLE): materials carry `extras.ps2_fog`; the pack's scene carries the stage's
 `extras.ps2_fog` from the executable's fog table (`stage_light::fog`, PAL 0x2D9940: FOGCOL, near / far and the
 coefficient at each). The gallery has no table: it draws no fog.
-Stages are single-sided: the VU1 microcode culls back faces, with facing given by the authored vertex normals. In
-the AIRPORT GS dump, ADC (culled) flags of all 1515 matched triangles agree with normal-oriented facing; the raw
-strip winding disagrees for 20%.
-Batches whose header word 7 (qword 1's w) is 1 are not culled (VU1 0x7A seeds the facing test with it, and the
-edge cross product's flags never equal an odd value) and get a double-sided material copy: UNDERGROUND's crowd rows,
+Stages are single-sided: the VU1 microcode culls back faces by the strip's winding, which its header's word 7 (qword
+1's w) starts: 0 as it is, 0x20 the other way round (VU1 0x7A seeds vi14 with it, 0x9B turns its bit 0x20 at each
+vertex, 0xA4 meets it with the sign of the edges' cross product on the screen). The authored normals disagree for 3 %
+of the triangles (MALL's pool bed, its walls by the lifts).
+Batches whose header word 7 is 1 are not culled (the flags never equal an odd value) and get a double-sided material copy: UNDERGROUND's crowd rows,
 whose normals face out of the ring, as PCSX2 shows them.
 **Sub-maps.** A stage section starts with a u32 count and (offset, size) pairs of up to three MAPTK4 sub-maps,
 each with its own header and node table (offsets relative to its entry minus 0x20). AIRPORT uses one; SHINJUKU's
