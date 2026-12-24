@@ -554,7 +554,9 @@ mod tests {
         assert!(count > 0);
         let b = crate::pack::t4_breaks("stage 4", &body, &secs, &a.elf, a.release, 15, &place, &place, &[], None, &[])?
             .context("no breaks")?;
-        assert_eq!(b["records"].as_array().map(Vec::len), Some(11));
+        // (the moving doors with them, locked)
+        let free = b["records"].as_array().context("no records")?.iter().filter(|r| r["locked"] == false).count();
+        assert_eq!(free, 11);
         assert_eq!(b["hidden"], json!([1, 2, 3, 4, 5, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52]));
         Ok(())
     }
