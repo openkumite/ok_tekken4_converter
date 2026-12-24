@@ -609,6 +609,33 @@ mod tests {
         Ok(())
     }
 
+    /// `T4_DISC=... cargo test --release barriers`: Force stage 2's twelve barriers break by a script of 100 frames and
+    /// start locked, stage 4's paper doors 11-21 are named and start free, its moving doors locked (PCSX2 RAM of both).
+    #[test]
+    fn barriers() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let mut get = |v: u16| -> Result<Vec<crate::breaks::Break>> {
+            let id = a.release.entry(ARENA_FILE + 4 * v);
+            let mut body = a.read(id)?;
+            container::unkey(&mut body, id);
+            let secs = container::parse(&body, id).context("not an arena")?;
+            let s = secs.get(9).context("no MHO")?;
+            let mho = body.get(s.offset as usize..s.offset as usize + s.size as usize).context("outside")?;
+            Ok(crate::breaks::breaks(&body, &secs, mho))
+        };
+        let b = get(13)?;
+        assert_eq!(b.iter().filter_map(|b| b.object).collect::<Vec<_>>(), (100..112).collect::<Vec<i16>>());
+        assert!(b.iter().all(|b| b.locked && b.keys[0][0] == [0, 100] && !b.quads.is_empty()));
+        let b = get(15)?;
+        let mut free: Vec<i16> = b.iter().filter(|b| !b.locked).filter_map(|b| b.object).collect();
+        free.sort_unstable();
+        assert_eq!(free, (11..22).collect::<Vec<i16>>());
+        assert_eq!(b.iter().filter(|b| b.locked).count(), 16);
+        Ok(())
+    }
+
     /// The soldiers' stored lists read back whole through the packed lists' decompressor.
     #[test]
     fn stored_lists() {
