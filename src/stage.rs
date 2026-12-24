@@ -59,6 +59,9 @@ pub struct Batch {
     /// Header word 7 = 1: drawn from both sides (VU1 0x7A: it seeds the strip's facing test, vi14, which the edge
     /// cross product's flags then never equal; Underground's crowd rows, whose normals face out of the ring: PCSX2).
     pub both: bool,
+    /// Header word 7 = 0x20: the strip starts the other way round (the same test: vi14's bit 0x20, turned at each vertex,
+    /// against the sign of the edges' cross product on the screen). The front is the strip's winding, not its normals'.
+    pub turned: bool,
 }
 
 fn f(d: &[u8], o: usize) -> f32 { f32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
@@ -81,6 +84,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
         let mut fog = false;
         let mut z0 = false;
         let mut both = false;
+        let mut turned = false;
         let mut col: Vec<[u8; 4]> = Vec::new();
         let mut data: Option<(usize, usize)> = None;
         let mut consumed = o;
@@ -102,7 +106,8 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                     env = if w10 == 7 || w10 == 1 { w10 } else { 0 };
                     scroll = w10 == 8;
                     z0 = u32::from_le_bytes(s[d + 12..d + 16].try_into().unwrap()) == 1;
-                    both = u32::from_le_bytes(s[d + 28..d + 32].try_into().unwrap()) == 1;
+                    let facing = u32::from_le_bytes(s[d + 28..d + 32].try_into().unwrap());
+                    (both, turned) = (facing == 1, facing & 0x20 != 0);
                     col.clear();
                     data = None;
                     consumed = d + 96;
@@ -146,6 +151,7 @@ pub fn parse(s: &[u8]) -> Vec<Batch> {
                                     scroll,
                                     z0,
                                     both,
+                                    turned,
                                 });
                             }
                         }
