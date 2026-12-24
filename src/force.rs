@@ -222,6 +222,20 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
     // and 1 of Force's stage bank (SE descriptor 13 from 0x10C, the file 3 before stage 12's container))
     let snd = crate::stage_snd::info(&a.elf, rel);
     let bank = rel.entry(ARENA_FILE + 4 * STAGES[0]).checked_sub(3).and_then(|f| a.read(f).ok()).unwrap_or_default();
+    // (the bank's sounds played on every stage, by id: an item of kind 2 / 1 thrown (0x25FE08 / 0x25FE14), 1P's turn to
+    // another foe (0x1B3D10), BONUS taken (0x25DE1C))
+    let mut se = serde_json::Map::new();
+    for id in [0x110u16, 0x111, 0x112, 0x115] {
+        let Some((first, recs)) = snd.banks.get(12) else { break };
+        let Some(&(off, pitch, volume, _)) = id.checked_sub(*first).and_then(|k| recs.get(usize::from(k))) else {
+            continue;
+        };
+        let Some((pcm, _)) = crate::stage_snd::clip(&bank, off as usize) else { continue };
+        let file = format!("t4/force/se_{id:03x}.flac");
+        let rate = (u32::from(pitch) * 48000 / 4096).max(1000);
+        out(&file, &psx::flac(&psx::Pcm { rate, channels: 1, samples: pcm })?)?;
+        se.insert(id.to_string(), json!([file, f32::from(volume) / 64.0]));
+    }
     let mut stages = vec![];
     for v in STAGES {
         let id = rel.entry(ARENA_FILE + 4 * v);
@@ -336,7 +350,7 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         let file = format!("t4/force/stage_{v:02}.glb");
         out(&file, &glb)?;
         let doc = json!({"arena": v, "file": file, "areas": areas, "points": points, "start": start, "triggers": triggers,
-            "objects": objects, "door_sound": door_sound});
+            "objects": objects, "door_sound": door_sound, "se": se});
         let json_file = format!("t4/force/stage_{v:02}.json");
         out(&json_file, &serde_json::to_vec(&doc)?)?;
         log(&format!(
@@ -609,14 +623,16 @@ mod tests {
             (&doors[0]["id"], &doors[0]["open"]["turn"][1], &doors[0]["pivot"]),
             (&json!(100), &json!(-std::f32::consts::FRAC_PI_2), &json!([1700.0, 0.0, -50000.0]))
         );
-        // (the doors' SE 0x110C / 0x110D: Force's bank's first two records, heard)
+        // (the doors' SE 0x110C / 0x110D, records 0 and 1 of Force's bank, and the four every stage plays, heard)
         let snd = crate::stage_snd::info(&a.elf, a.release);
         let bank = a.read(a.release.entry(ARENA_FILE + 4 * 12) - 3)?;
         let recs = &snd.banks.get(12).context("no Force bank")?;
         assert_eq!(recs.0, 0x10C);
-        for &(off, ..) in recs.1.iter().take(2) {
+        for &(off, ..) in
+            recs.1.iter().take(2).chain(recs.1.get(4..7).context("a short Force bank")?).chain(recs.1.get(9))
+        {
             let (pcm, _) = crate::stage_snd::clip(&bank, off as usize).context("no clip")?;
-            assert!(pcm.len() > 4000 && pcm.iter().any(|s| s.unsigned_abs() > 2000), "{} samples", pcm.len());
+            assert!(pcm.len() > 1000 && pcm.iter().any(|s| s.unsigned_abs() > 2000), "{} samples", pcm.len());
         }
         Ok(())
     }
