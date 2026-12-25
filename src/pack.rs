@@ -368,12 +368,14 @@ pub(crate) fn atlased(glb: &[u8], unlit: bool) -> Option<Vec<u8>> {
 /// sets) for Tekken Tag's arena `stage` (OpenKumite's id): `stages/stage_SSS_pK.glb` each model, `stages/stage_SSS_motions_K.glb`
 /// each set (its clips `stage_SSS_mM`, M = set x 1000 + the set's motion), and the arena's `people` as Tekken Tag's
 /// stages.json has them (kumite_game::crowd): a step a motion of its chain, the last going back to where the chain loops.
+/// `spots`, of those who have them: where each stands by the fight's start area (null: where it stood), `at` area `start`'s.
 /// shortcut: each plays one of its start chains (object k the chain k mod their count; the PS2 picks one at random each
 /// time) and no cheer or flinch; upgrade: the walker picking among them
 fn people(
     doc: &Value,
     files: &std::collections::BTreeMap<String, Vec<u8>>,
     stage: u16,
+    start: usize,
     place: &Place,
     out: &mut dyn FnMut(&str, &[u8]) -> Result<()>,
 ) -> Result<Value> {
@@ -415,8 +417,20 @@ fn people(
             .collect();
         let p = [0, 1, 2].map(|i| num(&format!("/position/{i}")).unwrap_or(0.0) as f32);
         let yaw = 2.0 * num("/rotation/1").unwrap_or(0.0).atan2(num("/rotation/3").unwrap_or(1.0)) as f32 + place.sin.atan2(place.cos);
-        Some(json!({"model": o.get("model")?, "motions": motions, "script": script, "at": place.point(p), "heading": yaw.to_degrees(),
-            "wait": [0, 0], "start": [0, chain.get("random_start").and_then(Value::as_u64).unwrap_or(0)]}))
+        let (mut at, mut heading) = (place.point(p), yaw.to_degrees());
+        // (one with a spot by each start area faces the fight, 0x1A84E0: here the start's, whose middle is the origin)
+        let spots: Vec<Option<[f32; 3]>> = (o.get("spots").and_then(Value::as_array).into_iter().flatten())
+            .map(|s| serde_json::from_value(s.clone()).ok().map(|s| place.point(s)))
+            .collect();
+        if let Some(Some(s)) = spots.get(start) {
+            (at, heading) = (*s, (-s[0]).atan2(-s[2]).to_degrees());
+        }
+        let mut person = json!({"model": o.get("model")?, "motions": motions, "script": script, "at": at, "heading": heading,
+            "wait": [0, 0], "start": [0, chain.get("random_start").and_then(Value::as_u64).unwrap_or(0)]});
+        if !spots.is_empty() {
+            person.as_object_mut()?.insert("spots".into(), json!(spots));
+        }
+        Some(person)
     });
     Ok(Value::Array(list.collect()))
 }
@@ -638,7 +652,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 "crowd",
             )
         })??;
-        let people = doc.map(|doc| people(&doc, &crowd, 200 + v, &place_m, &mut |f, b| out.write(f, b))).transpose()?;
+        let people =
+            doc.map(|doc| people(&doc, &crowd, 200 + v, *start, &place_m, &mut |f, b| out.write(f, b))).transpose()?;
         // (where they stand, m: the walls keep the fighters out of the crowd)
         let posts: Vec<[f32; 2]> = (people.iter().flat_map(|p| p.as_array().into_iter().flatten()))
             .filter_map(|p| Some([p.pointer("/at/0")?.as_f64()? as f32, p.pointer("/at/2")?.as_f64()? as f32]))
@@ -1271,9 +1286,15 @@ mod tests {
     fn a_spectators_chain_loops_back_to_its_loop() {
         let doc = json!({"crowd": [{"set": 2, "model": 0, "position": [1.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
             "chains": [{"motions": [11, 12, 13], "loop": 1, "random_start": 44}]}]});
-        let list =
-            people(&doc, &Default::default(), 200, &Place { base: [0.0; 3], cos: 1.0, sin: 0.0 }, &mut |_, _| Ok(()))
-                .unwrap_or_default();
+        let list = people(
+            &doc,
+            &Default::default(),
+            200,
+            0,
+            &Place { base: [0.0; 3], cos: 1.0, sin: 0.0 },
+            &mut |_, _| Ok(()),
+        )
+        .unwrap_or_default();
         let p = &list[0];
         assert_eq!(p["motions"], json!([2011, 2012, 2013]));
         // (the last step goes back one: to motion 12, where the chain loops; the others go on)
@@ -1282,6 +1303,17 @@ mod tests {
             (json!(-1), json!(1), json!(0))
         );
         assert_eq!(p["start"], json!([0, 44]));
+    }
+
+    #[test]
+    fn a_spectator_stands_by_the_start_area() {
+        let doc = json!({"crowd": [{"set": 2, "model": 0, "position": [1.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+            "spots": [[1.0, 0.0, 0.0], [5.0, 0.0, 0.0], null], "chains": [{"motions": [11], "loop": 0}]}]});
+        let place = Place { base: [2.0, 0.0, 0.0], cos: 1.0, sin: 0.0 };
+        let list = people(&doc, &Default::default(), 200, 1, &place, &mut |_, _| Ok(())).unwrap_or_default();
+        // (area 1's, facing the fight at the origin)
+        assert_eq!((&list[0]["at"], &list[0]["heading"]), (&json!([3.0, 0.0, 0.0]), &json!(-90.0)));
+        assert_eq!(list[0]["spots"], json!([[-1.0, 0.0, 0.0], [3.0, 0.0, 0.0], null]));
     }
 
     #[test]
