@@ -42,6 +42,8 @@ pub struct Row {
     pub pick: u16,
     /// `demo`'s plays ([`List::plays`]).
     pub plays: Vec<[u16; 8]>,
+    /// The first play's frames its command's inputs are done at ([`List::inputs`]).
+    pub inputs: Vec<u16>,
     /// The moves whose attack touched the dummy (0x1A5C08), in order, with the damage dealt (0x1A4A18).
     pub hits: Vec<(u32, u32, u16)>,
     /// Per frame: my move, the dummy's move, the distance +0x20C (mm).
@@ -82,7 +84,12 @@ pub fn command_rows(
             let demo = l.demo(l.h(r + 0x28)?, l.h(r + 0x2A)?);
             let (name, command) = (l.text(l.u(r + 4)?), glyphs(&l.text(l.u(r + 0x10)?)));
             let row = Fight::new(&l, character, [&shape; 2], start(i)).play(&demo, 0, name, command);
-            Some(Row { pick: l.h(r + 0x34)?, plays: l.plays(l.h(r + 0x28)?, l.h(r + 0x2A)?), ..row })
+            Some(Row {
+                pick: l.h(r + 0x34)?,
+                plays: l.plays(l.h(r + 0x28)?, l.h(r + 0x2A)?),
+                inputs: l.inputs(l.h(r + 0x28)?),
+                ..row
+            })
         })
         .collect()
 }
@@ -311,6 +318,19 @@ impl List {
         self.demos(first, count).map(play).collect()
     }
 
+    /// The frames of a row's first demo its command's inputs are done at, one an input: a step begun adds its flags to the
+    /// count the COMMAND LIST's demonstration marks (0x19C2B8, +0x273), but for the first step's.
+    fn inputs(&self, first: u16) -> Vec<u16> {
+        let (mut at, mut out) = (0, vec![]);
+        for (k, x) in self.demos(first, 1).flat_map(|o| self.raw_steps(o)).enumerate() {
+            if k > 0 {
+                out.extend(std::iter::repeat_n(at, (x >> 24) as usize));
+            }
+            at += (x >> 16) as u16 & 0xFF;
+        }
+        out
+    }
+
     /// A row's demos' block 13 records.
     fn demos(&self, first: u16, count: u16) -> impl Iterator<Item = usize> + '_ {
         let count = if first == 0xFFFF { 0 } else { usize::from(count) };
@@ -322,10 +342,13 @@ impl List {
 
     /// A demo's pad each frame.
     fn steps(&self, o: usize) -> impl Iterator<Item = u16> + '_ {
+        self.raw_steps(o).flat_map(|x| std::iter::repeat_n(x as u16, ((x >> 16) & 0xFF) as usize))
+    }
+
+    /// A demo's steps as block 14 has them: u16 pad bits, u8 frames, u8 inputs done.
+    fn raw_steps(&self, o: usize) -> impl Iterator<Item = u32> + '_ {
         let (n, s) = (usize::from(self.h(o + 0x0E).unwrap_or(0)), self.u(o + 0x10).unwrap_or(0) as usize);
-        (s..s + n.min(1000))
-            .map_while(|q| self.rec(14, q, 4).and_then(|o| self.u(o)))
-            .flat_map(|x| std::iter::repeat_n(x as u16, ((x >> 16) & 0xFF) as usize))
+        (s..s + n.min(1000)).map_while(|q| self.rec(14, q, 4).and_then(|o| self.u(o)))
     }
 }
 
@@ -3588,7 +3611,17 @@ impl<'a> Fight<'a> {
                 );
             }
         }
-        Row { name, command, moves: out, hits: self.hits, frames, demo: pads.to_vec(), pick: 0, plays: Vec::new() }
+        Row {
+            name,
+            command,
+            moves: out,
+            hits: self.hits,
+            frames,
+            demo: pads.to_vec(),
+            pick: 0,
+            plays: Vec::new(),
+            inputs: Vec::new(),
+        }
     }
 
     /// One game frame (0x19ABE0): the volumes' starts (0x1B4DB8), the move steps (0x1A6B50), the timed effects, the
@@ -4129,6 +4162,47 @@ mod tests {
         assert!(command(0x0200_0000, i) && !command(0x0100_0000, i)); // 2 up; 1 not up
         assert!(command(0x2003_0000, encode(0x0090, 0x0080))); // 1+2: 2 new, 1 held
         assert!(!command(0x2003_0000, encode(0x0010, 0))); // 1+2 without 1
+    }
+
+    /// `T4_DISC=<Tekken 4 Europe image>`: the inputs a row's first demo is done with are its command's pictures outside
+    /// brackets; the others' are mostly stances' follow-ups, whose demos do the stance's own first.
+    #[test]
+    fn demos_do_their_commands_inputs() -> anyhow::Result<()> {
+        use anyhow::Context;
+        const CUT: &str = "the list is cut short";
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let (mut same, mut other) = (0, 0);
+        for slot in [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 76] {
+            let l = List(decompress(&a.read_keyed(a.release.entry(320 + 6 * slot))?));
+            let (off, n) = (l.u(0x154).context(CUT)? as usize, l.u(0x158).context(CUT)? as usize);
+            for i in 0..n {
+                let r = 0x1A0 + off + 0x38 * i;
+                let (first, count) = (l.h(r + 0x28).context(CUT)?, l.h(r + 0x2A).context(CUT)?);
+                if count == 0 || first == 0xFFFF || l.h(r + 0x32).context(CUT)? >= 6 {
+                    continue;
+                }
+                let (mut deep, mut icons) = (0, 0);
+                for c in l.text(l.u(r + 0x10).context(CUT)?).chars() {
+                    match c {
+                        '(' | '[' => deep += 1,
+                        ')' | ']' => deep -= 1,
+                        '\u{F0}' if deep == 0 => icons += 1,
+                        _ => {}
+                    }
+                }
+                let (inputs, frames) = (l.inputs(first), l.plays(first, 1)[0][7]);
+                assert!(inputs.is_sorted() && inputs.iter().all(|&f| f < frames), "{slot} {i} {inputs:?} {frames}");
+                if inputs.len() == icons {
+                    same += 1;
+                } else {
+                    other += 1;
+                }
+            }
+        }
+        assert_eq!((same, other), (1397, 373));
+        Ok(())
     }
 
     /// `T4_DISC=<Tekken 4 Europe image>`: practice's move names as Heihachi's list has them in PCSX2's RAM (t4fx15,
