@@ -49,7 +49,7 @@ pub const FORMAT: i64 = 40;
 
 /// What a conversion can leave out of `assets/` (`skip`; the manifest's "skipped") and about how many bytes each is:
 /// the arenas play without it (no music: Tekken Tag's own stage track).
-pub const OPTIONAL: [(&str, u64); 2] = [("music", 230_000_000), ("movies", 2_000_000_000)];
+pub const OPTIONAL: [(&str, u64); 2] = [("music", 380_000_000), ("movies", 2_000_000_000)];
 
 /// The part of [`OPTIONAL`] a file of `assets/` is in (the arenas' songs, the movies); None: one the game needs.
 pub fn optional(path: &str) -> Option<&'static str> {
@@ -807,8 +807,7 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 entry.insert("crowd_light".into(), l);
             }
         }
-        // its song: the stage table's, STATUE's the first of its random pool
-        // shortcut: STATUE plays one song of its pool (the PS2 picks one of 19 each match); upgrade: the pool in the pack
+        // its song: the stage table's, STATUE's the first of its random pool (the others: `front`'s statue_N)
         let song = match sound.pointer("/music/song").and_then(Value::as_u64) {
             Some(s) => Some(s as usize),
             None => sound.pointer("/music/random_pool/0").and_then(Value::as_u64).map(|s| s as usize),
@@ -1059,6 +1058,7 @@ fn front(
     }
     if !skip.contains(&"music") {
         let mut music = serde_json::Map::new();
+        let mut sung = sung.clone();
         let force =
             (0..4).filter_map(|k| Some((format!("force_{}", k + 1), usize::try_from(*stage_songs.get(12 + k)?).ok()?)));
         let named = [
@@ -1068,8 +1068,13 @@ fn front(
             ("continue", 16),
             ("game_over", 17),
             ("force_boss", 12),
+            ("challenger", 2),
+            ("results", 42),
+            ("demo_1", 38),
+            ("demo_2", 39),
         ];
-        for (key, index) in named.map(|(k, i)| (k.to_string(), i)).into_iter().chain(force) {
+        let statue = STATUE_SONGS.map(|i| (format!("statue_{i}"), i));
+        for (key, index) in named.map(|(k, i)| (k.to_string(), i)).into_iter().chain(force).chain(statue) {
             if let Some(v) = sung.get(&index) {
                 music.insert(key, v.clone());
                 continue;
@@ -1081,16 +1086,19 @@ fn front(
                 let samples: Vec<i16> = l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect();
                 let f = format!("t4/music/{key}.flac");
                 out(&f, &psx::flac(&psx::Pcm { rate: MUSIC_RATE, channels: 2, samples })?)?;
-                music.insert(
-                    key,
-                    json!({"file": f, "loop_start": so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64)}),
-                );
+                let song =
+                    json!({"file": f, "loop_start": so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64)});
+                sung.insert(index, song.clone());
+                music.insert(key, song);
             }
         }
         doc.insert("music".into(), music.into());
     }
     out("t4/front/front.json", &serde_json::to_vec(&doc)?)
 }
+
+/// STATUE's songs, one of them at random each match (0x223038).
+const STATUE_SONGS: std::ops::Range<usize> = 19..38;
 
 /// The movies' names by number (t4conv's movies.rs: the story scripts' and the Theater's).
 const MOVIES: [&str; 28] = [
