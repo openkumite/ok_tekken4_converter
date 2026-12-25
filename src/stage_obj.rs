@@ -18,8 +18,8 @@
 //!   TH is 1024, so v is normalised to 1024 texels.
 //! - Motion: track -> bone map proven on the AIRPORT RAM snapshot (local rotation = rot_of(track)):
 //!   1<-4, 3<-9 .. 10<-16, 11<-5, 12<-17 .. 17<-22; bone 0 (object root) <- track 3 plus the
-//!   pelvis offset (track 1) and root motion (track 0); bone 2 (head) is aimed at the fight by code
-//!   (rest rotation from the RAM snapshot). Behaviour: move 1's transitions pick a start chain per
+//!   pelvis offset (track 1) and root motion (track 0); bone 2 (head) <- track 7 after 8 (0x25B628),
+//!   which the moves with +0x28 bit 29 turn to the fight instead (0x258878). Behaviour: move 1's transitions pick a start chain per
 //!   object (random selector), command 0x8066 a random start frame; moves whose next is themselves loop.
 use crate::{gltf::{self, Builder}, motion};
 use serde_json::{Value, json};
@@ -246,6 +246,11 @@ fn rot_of(v: &[i16]) -> [[f32; 3]; 3] {
     ]
 }
 
+/// The head on the spine: its two tracks in turn.
+fn head(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    [0, 1, 2].map(|i| [0, 1, 2].map(|c| (0..3).map(|q| a[i][q] * b[q][c]).sum()))
+}
+
 /// Clips of one motion bank for the object skeleton (cb_0..cb_17), named m<index>. `root_scale` scales
 /// the root-motion track only (7.407 on BUILDING / Stage L), metres.
 pub fn clips_glb(bank_bytes: &[u8], wanted: &[usize], fps: f32) -> Option<(Vec<u8>, Vec<(usize, usize)>)> {
@@ -271,8 +276,9 @@ pub fn clips_glb(bank_bytes: &[u8], wanted: &[usize], fps: f32) -> Option<(Vec<u
         let tr_acc = b.floats(&tr, "VEC3", false, None);
         samplers.push(json!({"input": t_acc, "output": tr_acc, "interpolation": "LINEAR"}));
         channels.push(json!({"sampler": 0, "target": {"node": base, "path": "translation"}}));
-        for (g, t) in std::iter::once((0usize, 3usize)).chain(BONE_TRACK.iter().copied()) {
-            let q: Vec<f32> = frames.iter().flat_map(|fr| gltf::quat(rot_of(&fr[3 * t..3 * t + 3]))).collect();
+        for (g, t) in std::iter::once((0usize, 3usize)).chain(BONE_TRACK.iter().copied()).chain([(2, 7)]) {
+            let rot = |fr: &[i16; motion::CHANNELS], t: usize| rot_of(&fr[3 * t..3 * t + 3]);
+            let q: Vec<f32> = frames.iter().flat_map(|fr| gltf::quat(if g == 2 { head(rot(fr, 7), rot(fr, 8)) } else { rot(fr, t) })).collect();
             let q_acc = b.floats(&q, "VEC4", false, None);
             samplers.push(json!({"input": t_acc, "output": q_acc, "interpolation": "LINEAR"}));
             channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": base + g, "path": "rotation"}}));
@@ -583,6 +589,13 @@ pub fn rig_nodes(b: &mut Builder, rm: &RigMotion, meshes: &[(u16, usize)], name:
 #[allow(clippy::indexing_slicing)] // tests: a failure stops them
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heads_second_track_turns_first() {
+        // (a quarter about x, then a quarter about y: z ends on -y by the first alone, y on x by both)
+        let (a, b) = ([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(head(a, b).map(|r| r[1]), [1.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn a_rigs_root_motion_keeps_its_z() {
