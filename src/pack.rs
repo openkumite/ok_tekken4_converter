@@ -598,7 +598,6 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 &body,
                 &secs,
                 8,
-                *v as usize,
                 game_name.as_deref(),
                 Some((&moves, &banks, *v as usize)),
                 &format!("stage_{id:04}_08"),
@@ -1387,10 +1386,10 @@ mod tests {
         Ok(())
     }
 
-    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release wall_glows`: Laboratory's wall glows (texture 1120, quads
-    /// of a part of the sprite each, joined at their edges) stay flat, as PCSX2 draws them; whole-sprite glows face the eye.
+    /// `T4_DISC=<Tekken 4 Europe image> cargo test --release glows_stay`: Laboratory's lights (its laser, lamps and wall
+    /// glows, texture 1120) stay as they are stored, as PCSX2 draws them: none turned to the eye.
     #[test]
-    fn laboratory_wall_glows_stay_flat() -> Result<()> {
+    fn laboratory_glows_stay_flat() -> Result<()> {
         let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
         let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
         let mut a = crate::archive::Archive::open(disc.data()?)?;
@@ -1400,24 +1399,13 @@ mod tests {
         container::unkey(&mut keyed, id);
         let secs = container::parse(&keyed, id).context("not an arena")?;
         let name = index::stage_names(&a.elf).get(6).cloned();
-        let (glb, ..) = arena::export(&body, &secs, 8, 6, name.as_deref(), None, "lab").context("no model")?;
+        let (glb, ..) = arena::export(&body, &secs, 8, name.as_deref(), None, "lab").context("no model")?;
         let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
-        let material = |node: &serde_json::Value| {
-            let mesh = &doc["meshes"][node["mesh"].as_u64().unwrap_or(0) as usize];
-            doc["materials"][mesh["primitives"][0]["material"].as_u64().unwrap_or(0) as usize]["name"]
-                .as_str()
-                .unwrap_or("")
-                .to_string()
-        };
-        let glows: Vec<String> = doc["nodes"]
-            .as_array()
-            .context("no nodes")?
-            .iter()
-            .filter(|n| n["extras"]["ps2_billboard"] == true)
-            .map(material)
-            .collect();
-        assert!(glows.len() == 13 && !glows.iter().any(|m| m.starts_with("tex_1120_")), "{glows:?}");
+        let some =
+            |key: &str, f: &dyn Fn(&serde_json::Value) -> bool| doc[key].as_array().is_some_and(|v| v.iter().any(f));
+        assert!(!some("nodes", &|n| n["extras"]["ps2_billboard"] == true));
+        assert!(some("materials", &|m| m["name"].as_str().is_some_and(|n| n.starts_with("tex_1120_"))));
         Ok(())
     }
 

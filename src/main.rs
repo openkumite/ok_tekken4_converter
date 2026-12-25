@@ -1207,7 +1207,6 @@ fn convert_one(
                             &body,
                             secs,
                             n,
-                            v,
                             stage_name.as_deref(),
                             rig.as_ref().map(|(m, b)| (&m[..], &b[..], v)),
                             &format!("stage_{name}_{n:02}"),
