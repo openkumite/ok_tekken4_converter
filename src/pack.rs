@@ -896,8 +896,8 @@ const FRONT_SCREENS: [(&str, u16); 19] = [
 
 /// The front end (`t4/front/front.json`): each of [`FRONT_SCREENS`] as `t4/front/NAME.json` (menu.rs's nodes and the
 /// pictures `t4/front/NAME_KK.png`); the help font 6 (menu.rs, PAL tables 0x2BDE00 / 0x2CF938 / 0x3109D0 / 0x30DE30) as
-/// `t4/front/font6.png`, its icons (file 7) `t4/front/icon_K.png`, the help texts (file 8, Latin-1, 0x05 ends one), the
-/// title's pictures (file 1388) `t4/front/title_KK.png`;
+/// `t4/front/font6.png`, the 24-pixel font 7 (0x2BDE30 / 0x2CFB38) as `font7.png`, its icons (file 7) `t4/front/icon_K.png`, the help texts (file 8, Latin-1, 0x05 ends one), the
+/// title's pictures (file 1388) `t4/front/title_KK.png`, in their own colours `demo_KK.png`;
 /// the VS screen (vs_screen.rs: file 532 = NTSC 243, the portraits and the glow file 247 = NTSC 244-271) with the
 /// roster's portrait 0x329F30[16 r + 8] and glow tints 0x32A0C0, TEKKEN FORCE's stage cards `force_card_K.png`; the
 /// select songs (bgm.rs: SELECT 1P / 2P) as `t4/music/select_*.flac`, TEKKEN FORCE's ending's (STAFF ROLL, 0x263E38's
@@ -943,6 +943,11 @@ fn front(
         }
         meta.as_object_mut().map(|o| o.insert("icons".into(), files.into()));
         doc.insert("font".into(), meta);
+    }
+    if let Some((w, h, rgba, mut meta)) = guarded("font 7", || crate::menu::font7_at(&a.elf, [0x2BDE30, 0x2CFB38]))? {
+        out("t4/front/font7.png", &crate::gltf::png_bytes(w, h, &rgba))?;
+        meta.as_object_mut().map(|o| o.insert("image".into(), "t4/front/font7.png".into()));
+        doc.insert("font7".into(), meta);
     }
     doc.insert(
         "messages".into(),
@@ -1022,7 +1027,7 @@ fn front(
         out("t4/front/f531_00.png", &png(p))?;
     }
     // the title's pictures (file 1388): the logo, namco, WARNING!, the arcade prologue's text, the copyright, as masks
-    let mut files = vec![];
+    let (mut files, mut own) = (vec![], vec![]);
     // (4-bit greys the game tints: written as white with their grey, doubled as the GS's 128 is 1, for alpha)
     for (k, p) in tim2::scan(&a.read(1388)?).iter().enumerate() {
         let f = format!("t4/front/title_{k:02}.png");
@@ -1035,8 +1040,13 @@ fn front(
             .collect();
         out(&f, &crate::gltf::png_bytes(p.width, p.height, &mask))?;
         files.push(json!({"file": f, "size": [p.width, p.height]}));
+        // (the attract demo adds them to its fight as they are: 0x1FB078)
+        let f = format!("t4/front/demo_{k:02}.png");
+        out(&f, &png(p))?;
+        own.push(json!({"file": f, "size": [p.width, p.height]}));
     }
     doc.insert("title".into(), files.into());
+    doc.insert("demo".into(), own.into());
     // the IPU movies (ipu.rs): the title's lightning (235, 236) and the select's sky (246), each a Motion-JPEG AVI
     // shortcut: 30 frames a second (their rate not traced yet); upgrade from the IPU player's step
     for id in [235u16, 236, 246] {
