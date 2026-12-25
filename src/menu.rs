@@ -64,11 +64,16 @@ pub fn messages(d: &[u8]) -> Vec<String> {
 /// v height, u offset, v offset in 1/16). Returns the 16-column glyph sheet (RGBA) and the metrics.
 /// Text font 7 (the prologue / epilogue pages, 0x235008): descriptor 0x2bd130, 24x24 glyphs, advances 0x2cede8.
 pub fn font7(elf: &[u8]) -> Option<(u32, u32, Vec<u8>, Value)> {
+    font7_at(elf, [0x2bd130, 0x2cede8])
+}
+
+/// [`font7`] with its tables at `[descriptor, advances]` (a release's own addresses).
+pub fn font7_at(elf: &[u8], [desc, adv]: [usize; 2]) -> Option<(u32, u32, Vec<u8>, Value)> {
     const VA: usize = 0x18_0080;
     const OFF: usize = 0x1080;
     let at = |va: usize, n: usize| elf.get(va.checked_sub(VA)? + OFF..va - VA + OFF + n);
     let w = |va: usize| at(va, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
-    let f: Vec<usize> = (0..12).map(|i| w(0x2bd130 + 4 * i)).collect::<Option<_>>()?;
+    let f: Vec<usize> = (0..12).map(|i| w(desc + 4 * i)).collect::<Option<_>>()?;
     let (stride, rows, gsz, data, clut, tab) = (f[6] * 2, f[7], f[8], f[9], f[10], f[11]);
     if rows == 0 || rows > 64 || stride == 0 || gsz == 0 { return None; }
     let cw = stride * 2;
@@ -91,7 +96,7 @@ pub fn font7(elf: &[u8]) -> Option<(u32, u32, Vec<u8>, Value)> {
     }
     let i8s = |va: usize| at(va, 256).map(|b| b.iter().map(|&x| x as i8).collect::<Vec<_>>());
     Some((sw as u32, sh as u32, rgba, json!({"cell": cw, "rows": rows, "cols": 16, "first": 0x20, "line_pitch": 24,
-        "advance": i8s(0x2cede8)?, "yoff": i8s(0x2cede8 + 0x100)?, "glyph": glyphs})))
+        "advance": i8s(adv)?, "yoff": i8s(adv + 0x100)?, "glyph": glyphs})))
 }
 
 pub fn font6(elf: &[u8]) -> Option<(u32, u32, Vec<u8>, Value)> {
