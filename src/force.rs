@@ -268,10 +268,9 @@ pub fn export(a: &mut Archive, out: &mut dyn FnMut(&str, &[u8]) -> Result<()>, l
         // (its rigs' moves and motions, the two files before it: stage 2's helicopter hovers by them)
         let (moves, motions) = (a.read(id - 2)?, a.read(id - 1)?);
         let rig = Some((&*moves, &*motions, usize::from(v)));
-        let (glb, _, _) = crate::pack::guarded(&name, || {
-            arena::export(&body, &secs, 8, usize::from(v), None, rig, &format!("stage_{id:04}_08"))
-        })?
-        .with_context(|| format!("file {id}: no arena model"))?;
+        let (glb, _, _) =
+            crate::pack::guarded(&name, || arena::export(&body, &secs, 8, None, rig, &format!("stage_{id:04}_08")))?
+                .with_context(|| format!("file {id}: no arena model"))?;
         let (areas, points) = sec(13).and_then(places).with_context(|| format!("file {id}: no Force places"))?;
         let (start, triggers) = sec(14).and_then(script).with_context(|| format!("file {id}: no Force script"))?;
         // (the arena's own space: m for the model, mm for the rules)
@@ -564,7 +563,7 @@ mod tests {
         let secs = container::parse(&keyed, id).context("not an arena")?;
         let place = Place { base: [0.0; 3], cos: 1.0, sin: 0.0 };
         // Floor lights lie flat. Only nodes explicitly flagged by the game should turn toward the camera.
-        let (glb, ..) = arena::export(&body, &secs, 8, 15, Some("Dojo"), None, "dojo").context("no dojo model")?;
+        let (glb, ..) = arena::export(&body, &secs, 8, Some("Dojo"), None, "dojo").context("no dojo model")?;
         let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
         let doc: Value = serde_json::from_slice(&glb[20..20 + n])?;
         let mut count = 0;

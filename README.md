@@ -197,19 +197,15 @@ sidewalk paving) are drawn as underlays so detailed coplanar floors cover them, 
 Texture banks are split into sub-banks (u32 count, then offset/size pairs). Sub-banks that upload to the same VRAM
 area are swapped in at runtime (JUNGLE has three at TBP 0); each batch samples the sub-bank that uploads its palette,
 else its texture.
-Light glows (single additive quads up to 8 m, square glow textures: SHINJUKU's 6.7 m lamp halos, plane nav and landing lights, lamp halos) are authored flat,
-facing the usual fight camera, and collapse to thin slivers from other angles; they are exported as
-camera-facing billboards (`extras.ps2_billboard`, same centre, size, texture and colour). From the fight camera
-they look as before (the PCSX2 captures draw the same glows with the same colours). AIRPORT's pillar lamps get
-their flares from game code at runtime (not in the stage file; the fight-camera captures contain no runtime
-flares): the export adds ESTIMATED flares using the stage's own glow sprite, one 0.3 m above each lamp bowl
-(clusters of the lamp-head texture, `LAMP_TEXTURES` in main.rs).
+Light glows (single additive quads: lamp halos, plane nav and landing lights, LABORATORY's laser) are drawn as they are
+stored, like every node (0x1808E8): flat, thin from the side. PCSX2 pictures of AIRPORT, the cage arena and LABORATORY
+show no glow turned to the eye and no flare on AIRPORT's pillar lamps.
 Nodes of flag 0x2000 (+0x60) are turned about y to face the eye every frame by the game (0x180EF0; JUNGLE's foliage,
 SHINJUKU's signs, TEKKEN FORCE stage 2's trees): their batches are written in the node's own frame, the glTF node at
-its place marked `extras.ps2_billboard` (format 39); the glow estimate above skips them.
+its place marked `extras.ps2_billboard` (format 39).
 LABORATORY's centre floor (a 4 x 3 m quad centred on the origin) was dropped by the billboard-prototype rule
 (single quads centred on the origin); horizontal quads are now kept, which closes the hole under the fighters.
-Billboards are limited to square glow textures, so light strips (64x16) stay flat. UV-scrolled additive layers
+UV-scrolled additive layers
 (smoke and steam sheets) are drawn double-sided (approximation: no header flag distinguishes them; their
 vertical sheets are seen from inside the shafts). LABORATORY's smoke layer fades out below ~1.5 m by its own
 vertex alpha, so the smoke stays high up.
@@ -456,7 +452,7 @@ motion-bank and voice entries (all from the slot table, written to the manifest 
 `bank_entry`), plus notes: Force-slot copies (they play the moves of the fighter they copy), placeholders, small
 move sets, and move sets shared with other fighters. The stage viewer shows a card listing what on that stage is
 estimated rather than read from the game data (`extras.ps2_estimates`: fog, scroll speed, texture animation rate,
-helicopter flight, lamp flares).
+helicopter flight).
 Character textures: each model samples only its own texture section (model in section k uses section k - 3);
 entries with two costumes hold two texture banks for the same VRAM area, and mixing them gave Xiaoyu 503 a white
 face and Bryan 617 a torn one.

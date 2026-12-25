@@ -15,13 +15,6 @@ pub struct StageCamera { pub eye: [f32; 3], pub target: [f32; 3], pub source: &'
 /// the stored UVs), measured per stage from PCSX2 captures. Exported as flat colour.
 pub const DYNAMIC_UV_TEXTURES: &[(&str, &[u16])] = &[("AIRPORT", &[])];
 
-/// Lamp-head textures (TBP, CBP) per stage: the game draws flares over these lamps at runtime (they are
-/// not in the stage file); the export adds estimated glow billboards on each lamp (AIRPORT:
-/// the uplight bowls on the tent pillars).
-/// Each entry: stage, lamp (TBP, CBP) list, glow material name prefix (the stage's round glow
-/// sprite, also used by the plane lights).
-pub const LAMP_TEXTURES: &[(&str, &[(u16, u16)], &str)] = &[("AIRPORT", &[(3968, 4782)], "tex_3392_4790_0_480_47_")];
-
 /// Textures the game streams pictures into per stage (writer not traced; [V PCSX2 ARENA practice, job t4arenalife]): the
 /// texture (file TBP, CBP) and the picture it shows at the fight's frame 0. Each takes the next picture of the bank's
 /// sub-bank of its size every two frames (section 11: 100 crowd rows 128x64, 129 flame pictures 64x64), into two
@@ -151,7 +144,7 @@ pub fn fallback_camera() -> StageCamera {
 /// MAPTK4 model or draws nothing. `name`: the game's stage name (its estimates and measured camera). `rig`: the
 /// stage's move lists, motion banks and stage index (its helicopters' and panels' motion). `prefix` names the glb's
 /// nodes and materials. The stage index also identifies Force stages without a localized name.
-pub fn export(body: &[u8], sections: &[container::Section], n: usize, stage_index: usize, name: Option<&str>, rig: Option<(&[u8], &[u8], usize)>, prefix: &str) -> Option<(Vec<u8>, export_stage::Stats, StageCamera)> {
+pub fn export(body: &[u8], sections: &[container::Section], n: usize, name: Option<&str>, rig: Option<(&[u8], &[u8], usize)>, prefix: &str) -> Option<(Vec<u8>, export_stage::Stats, StageCamera)> {
     let sec = sections.get(n)?;
     let (a, b) = (sec.offset as usize, sec.offset as usize + sec.size as usize);
     if b > body.len() || !stage::is_stage(&body[a..b]) { return None; }
@@ -165,7 +158,6 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, stage_inde
         .filter(|x| x.size >= 16 && body.get(x.offset as usize..x.offset as usize + 4) == Some(&3u32.to_le_bytes()[..]))
         .map(|x| x.offset as usize..x.offset as usize + x.size as usize).collect();
     let dynamic: &[u16] = DYNAMIC_UV_TEXTURES.iter().find(|(n, _)| Some(*n) == name).map(|(_, t)| *t).unwrap_or(&[]);
-    let (lamps, glow): (&[(u16, u16)], &str) = LAMP_TEXTURES.iter().find(|(n, _, _)| Some(*n) == name).map(|(_, t, g)| (*t, *g)).unwrap_or((&[], ""));
     let streams: &[(u16, u16, usize)] = STREAMS.iter().find(|(n, _)| Some(*n) == name).map(|(_, s)| *s).unwrap_or(&[]);
     let vents = emitters(body, sections);
     let rig_motion = match rig {
@@ -174,8 +166,7 @@ pub fn export(body: &[u8], sections: &[container::Section], n: usize, stage_inde
     };
     // (the nodes of a set of type 3 (id 3xxxxxxxx in POS +0x60): 0x23E1D8 lays its one copy at the eye's x, z)
     let eye: std::collections::BTreeSet<u16> = crate::breaks::debris(body, sections).into_iter().filter(|d| d.id / 100_000_000 == 3).flat_map(|d| d.nodes).collect();
-    let force = crate::force::STAGES.iter().any(|&v| usize::from(v) == stage_index);
-    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, lamps, streams, glow, &vents, camera.target, &rig_motion, &eye, !force);
+    let (glb, st) = export_stage::export(&batches, body, prefix, &banks, dynamic, streams, &vents, camera.target, &rig_motion, &eye);
     Some((glb, st, camera))
 }
 
@@ -193,7 +184,7 @@ mod tests {
         let mut keyed = body.clone();
         crate::container::unkey(&mut keyed, id);
         let secs = crate::container::parse(&keyed, id).ok_or_else(|| anyhow::anyhow!("not an arena"))?;
-        let (glb, _, _) = super::export(&body, &secs, 8, 9, Some("ARENA"), None, "arena").ok_or_else(|| anyhow::anyhow!("no model"))?;
+        let (glb, _, _) = super::export(&body, &secs, 8, Some("ARENA"), None, "arena").ok_or_else(|| anyhow::anyhow!("no model"))?;
         let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
         let frames = |name: &str| -> Vec<u64> {

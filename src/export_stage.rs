@@ -120,9 +120,8 @@ pub struct Stats { pub batches: usize, pub verts: usize, pub tris: usize, pub ma
 /// `dynamic`: texture addresses (file TBP) whose UVs the game generates at runtime
 /// on this stage (measured from a PCSX2 capture); those layers get a flat colour.
 /// `focus`: fight-area centre (metres), the point runtime objects (helicopters) circle and light.
-/// `lamps`: lamp-head texture addresses that get estimated flare billboards (see main.rs).
 /// `streams`: the textures the game streams pictures of a bank's sub-bank into (`arena::STREAMS`).
-pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], lamps: &[(u16, u16)], streams: &[(u16, u16, usize)], glow_name: &str, vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>, billboard: bool) -> (Vec<u8>, Stats) {
+pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops::Range<usize>], dynamic: &[u16], streams: &[(u16, u16, usize)], vents: &[([f32; 3], [f32; 3], u32)], focus: [f32; 3], rig_motion: &BTreeMap<u32, crate::stage_obj::RigMotion>, eye: &std::collections::BTreeSet<u16>) -> (Vec<u8>, Stats) {
     let ups: Vec<gs::Upload> = gs::scan_uploads(container).into_iter()
         .filter(|u| banks.is_empty() || banks.iter().any(|r| r.contains(&u.data.start)))
         .collect();
@@ -172,8 +171,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut recv_ids: std::collections::BTreeSet<u32> = Default::default();
     // (the nodes a script shows or hides: their ids, `ps2_brk`)
     let mut brks: BTreeMap<u32, u16> = BTreeMap::new();
-    #[allow(clippy::type_complexity)]
-    let mut billboards: Vec<([f32; 3], Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[u8; 4]>, usize, Option<(u32, f32, [f32; 3])>)> = Vec::new();
     // runtime object parts: lod id -> (pivot mm, bbox min, bbox max relative to the pivot)
     let mut rig_parts: BTreeMap<u32, ([f32; 3], [f32; 3], [f32; 3])> = BTreeMap::new();
     let mut overlay_mats: std::collections::HashMap<(usize, &'static str), usize> = Default::default();
@@ -190,12 +187,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut tri_rank: std::collections::HashMap<[[i32; 3]; 3], usize> = std::collections::HashMap::new();
     let mut dropped = 0usize;
     let mut sprites = 0usize;
-    // the corners of the single additive quads (the light glows below), by how many quads hold each
-    let corner = |p: [f32; 3]| p.map(|x| (x / 5.0).round() as i32);
-    let mut quad_corners: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
-    for b in batches.iter().filter(|b| b.blend && b.alpha & 0xCF == 0x48 && b.pos.len() == 4 && b.rig.is_none() && b.env == 0 && !b.scroll) {
-        for p in &b.pos { *quad_corners.entry(corner(*p)).or_insert(0) += 1; }
-    }
     for (bi, b) in batches.iter().enumerate() {
         // runtime quads (single flat quad on the map's last node, flag 0x202): not static, unless the shadow's
         // receiver (HON-MARU's floor-sized one: its +0x90 byte 1, the arena's only receiver)
@@ -252,30 +243,7 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         // PS2 blend equation of this batch (ALPHA_1: (A - B) * C + D)
         let (aa, bb, dd) = (b.alpha & 3, (b.alpha >> 2) & 3, (b.alpha >> 6) & 3);
         let mode: &'static str = if aa == 0 && bb == 2 && dd == 1 { "additive" } else if aa == 1 && bb == 2 && dd == 2 { "multiply" } else { "alpha" };
-        // Light glows (plane nav and landing lights, lamp halos): single additive quads up to 8 m (SHINJUKU's lamp halos are 6.7 m)
-        // with a square glow texture,
-        // authored flat facing the usual fight camera; from any other angle they collapse to thin
-        // slivers. Exported as camera-facing billboards (extras.ps2_billboard) with the same centre,
-        // size, texture and colour.
-        // (`billboard` false: TEKKEN FORCE's stages, seen only by the PS2's own camera, drawn as the PS2 draws every node,
-        // flat (0x1808E8): stage 4's dojo window light and floor pools stood up as camera-facing squares)
-        if billboard && b.blend && mode == "additive" && b.pos.len() == 4 && b.rig.is_none() && b.rig_rest.is_none() && b.env == 0 && !b.scroll {
-            let c = [0, 1, 2].map(|k| b.pos.iter().map(|p| p[k]).sum::<f32>() / 4.0);
-            let ext = (0..3).map(|k| b.pos.iter().map(|p| p[k]).fold(f32::MIN, f32::max) - b.pos.iter().map(|p| p[k]).fold(f32::MAX, f32::min)).fold(0.0, f32::max);
-            // only round glow sprites (square texture crops, e.g. 32x32); light strips and shafts
-            // (LABORATORY's 64x16) stay flat
-            let square = bld.materials[mp.material]["name"].as_str().and_then(|n| n.rsplit('_').next())
-                .and_then(|wh| wh.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
-                .is_some_and(|(w, h)| w == h);
-            // a quad sharing an edge with another is a piece of a flat glow mesh (LABORATORY's wall glows: quads of
-            // u 0-0.375 / 0.375-1 drawn flat in PCSX2), which as billboards showed their cut edges
-            let piece = b.pos.iter().filter(|p| quad_corners.get(&corner(**p)).is_some_and(|&n| n > 1)).count() == 2;
-            if square && ext > 1.0 && ext < 8000.0 && !piece {
-                let material = *overlay_mats.entry((mp.material, mode)).or_insert_with(|| bld.overlay_material(mp.material, mode));
-                billboards.push((c, b.pos.clone(), b.uv.iter().map(|uv| [uv[0] * su + ou, uv[1] * sv + ov]).collect::<Vec<_>>(), b.col.clone(), material, b.lod));
-                continue;
-            }
-        }
+        // (the light glows too: 0x1808E8 draws every node as it is stored, none turned to the eye)
         for t in 0..b.pos.len().saturating_sub(2) {
             let (a, c2, c) = if t % 2 == 0 { (t, t + 1, t + 2) } else { (t + 1, t, t + 2) };
             let (pa, pb, pc) = (b.pos[a], b.pos[c2], b.pos[c]);
@@ -444,74 +412,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
         }
         prims.entry((under, if far { u32::MAX } else { lod }, far)).or_default().push(prim);
     }
-    // Estimated lamp flares: one glow (the stage's round glow sprite) on top of each lamp-head
-    // cluster, 0.3 m above its rim and about five times the lamp's size (the sprite's bright core is small), white.
-    let mut flares = 0;
-    let reference = if lamps.is_empty() || glow_name.is_empty() { None } else {
-        billboards.iter().find(|bb| bld.materials[bb.4]["name"].as_str().is_some_and(|n| n.starts_with(glow_name))).cloned()
-    };
-    if let Some(r) = reference {
-        let glow = r.4;
-        let rext = (0..3).map(|k| r.1.iter().map(|p| p[k]).fold(f32::MIN, f32::max) - r.1.iter().map(|p| p[k]).fold(f32::MAX, f32::min)).fold(1.0, f32::max);
-        // lamp points per placed node instance (batch lod id + chunk offset), clustered within it
-        let mut per: BTreeMap<(u32, usize), Vec<[f32; 3]>> = BTreeMap::new();
-        for b in batches.iter().filter(|b| lamps.contains(&(b.tex0.tbp, b.tex0.cbp))) {
-            per.entry((b.lod.map(|l| l.0).unwrap_or(u32::MAX), b.off)).or_default().extend(b.pos.iter().copied());
-        }
-        let mut seeds: Vec<[f32; 3]> = Vec::new();
-        for (_, mut pts) in per { while let Some(seed) = pts.pop() {
-            let mut cl = vec![seed];
-            let mut i = 0;
-            while i < cl.len() {
-                let q = cl[i];
-                let (near, far): (Vec<[f32; 3]>, Vec<[f32; 3]>) = pts.iter().partition(|p| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2) < 350.0 * 350.0);
-                cl.extend(near); pts = far; i += 1;
-            }
-            if cl.len() < 6 { continue; }
-            let lo = [0, 1, 2].map(|k| cl.iter().map(|p| p[k]).fold(f32::MAX, f32::min));
-            let hi = [0, 1, 2].map(|k| cl.iter().map(|p| p[k]).fold(f32::MIN, f32::max));
-            let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f32::max);
-            // bowl-sized and mounted high (AIRPORT's pillar lamps hang at ~9.4 m)
-            // bowls are wide and shallow (the tall pillar fittings in between are not lamps)
-            let wide = (hi[0] - lo[0]).max(hi[2] - lo[2]);
-            if !(400.0..1500.0).contains(&size) || lo[1] < 6000.0 || wide < 1.2 * (hi[1] - lo[1]) { continue; }
-            let c = [(lo[0] + hi[0]) / 2.0, hi[1] + 300.0, (lo[2] + hi[2]) / 2.0];
-            if seeds.iter().any(|q| (q[0] - c[0]).abs() + (q[1] - c[1]).abs() + (q[2] - c[2]).abs() < 100.0) { continue; }
-            seeds.push(c);
-            let f = 5.0 * size / rext;
-            let pos: Vec<[f32; 3]> = r.1.iter().map(|p| [c[0] + (p[0] - r.0[0]) * f, c[1] + (p[1] - r.0[1]) * f, c[2] + (p[2] - r.0[2]) * f]).collect();
-            billboards.push((c, pos, r.2.clone(), vec![[0x80, 0x80, 0x80, 0x80]; 4], glow, None));
-            flares += 1;
-        } }
-    }
-    if flares > 0 { eprintln!("{name}: {flares} estimated lamp flares"); }
-    // billboards: quad laid out in its own plane (edge 0-1 = x, 0-2 = y), centred on its node
-    for (k, (c, pos, uv, col, material, lod)) in billboards.iter().enumerate() {
-        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let unit = |a: [f32; 3]| { let l = dot(a, a).sqrt().max(1e-6); a.map(|x| x / l) };
-        let ex = unit(sub(pos[1], pos[0]));
-        let e2 = sub(pos[2], pos[0]);
-        let ey = unit(sub(e2, ex.map(|x| x * dot(e2, ex))));
-        // screen-up for the billboard: keep the quad's own "up" (the edge closer to world +Y)
-        let flip = if ey[1] < 0.0 { -1.0 } else { 1.0 };
-        let local: Vec<f32> = pos.iter().flat_map(|p| { let d = sub(*p, *c); [dot(d, ex), flip * dot(d, ey), 0.0] }).collect();
-        let k22 = |v: u8| (v as f32 / 128.0).powf(2.2);
-        let cols: Vec<f32> = col.iter().flat_map(|q| [k22(q[0]), k22(q[1]), k22(q[2]), (q[3] as f32 / 128.0).min(1.0)]).collect();
-        let nrm: Vec<f32> = (0..4).flat_map(|_| [0.0, 0.0, 1.0]).collect();
-        let uvs: Vec<f32> = uv.iter().flat_map(|t| *t).collect();
-        let idx: Vec<u32> = if flip > 0.0 { vec![0, 1, 2, 1, 3, 2] } else { vec![0, 2, 1, 1, 2, 3] };
-        let p = bld.floats(&local, "VEC3", true, Some(34962));
-        let n = bld.floats(&nrm, "VEC3", false, Some(34962));
-        let t = bld.floats(&uvs, "VEC2", false, Some(34962));
-        let cc = bld.floats(&cols, "VEC4", false, Some(34962));
-        let ix = bld.indices(&idx);
-        bld.meshes.push(json!({"name": format!("{name}_glow{k}"), "primitives": [{"attributes": {"POSITION": p, "NORMAL": n, "TEXCOORD_0": t, "COLOR_0": cc}, "indices": ix, "material": material}]}));
-        let mut node = json!({"name": format!("{name}_glow{k}"), "mesh": bld.meshes.len() - 1, "translation": [c[0] * scale, c[1] * scale, c[2] * scale], "scale": [scale, scale, scale], "extras": {"ps2_billboard": true}});
-        if let Some((_, dd, cen)) = lod { node["extras"]["draw_distance"] = json!(dd * scale); node["extras"]["centre"] = json!([cen[0] * scale, cen[1] * scale, cen[2] * scale]); }
-        let ni = bld.node(node);
-        bld.scene_roots.push(ni);
-    }
     let mut rigs: BTreeMap<u32, Vec<(u16, usize)>> = BTreeMap::new();
     for ((under, lod, far), list) in prims {
         if lod != u32::MAX && lod & RIG != 0 && !far {
@@ -629,7 +529,6 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     if animated > 0 { est.push("Texture animation rate (30 fps)".into()); }
     let _ = rig_anim;
     if heli > 0 { est.push(format!("Helicopter flight path ({heli} helicopter{})", if heli > 1 { "s" } else { "" })); }
-    if flares > 0 { est.push(format!("Lamp flares ({flares}, runtime effect)")); }
     if !est.is_empty() {
         let mut ex = bld.scene_extras.take().unwrap_or(json!({}));
         ex["ps2_estimates"] = json!(est);
