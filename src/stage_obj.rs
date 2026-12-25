@@ -428,7 +428,9 @@ pub fn export_crowd(container: &[u8], sections: &[crate::container::Section], mo
     let mut out = Vec::new();
     let mut used_models = std::collections::BTreeSet::new();
     let mut wanted: std::collections::BTreeMap<usize, std::collections::BTreeSet<usize>> = Default::default();
-    let mut type1 = 0;
+    // (0x1A84E0: start area K's spots, POS list 2's 200 + 50 K .., given in order to the objects of types 1 and 2)
+    let areas: Vec<Vec<&Record>> = (0..5).map(|k| points.iter().filter(|p| (200 + 50 * k..250 + 50 * k).contains(&p.id)).collect()).collect();
+    let mut placed = 0;
     for r in objs.iter().filter(|r| r.b == 0) {
         let k = set_index(r.a);
         let Some(ms) = sec(moves, &msecs, k) else { continue };
@@ -439,9 +441,14 @@ pub fn export_crowd(container: &[u8], sections: &[crate::container::Section], mo
         let ch = chains(&gr, r.a);
         if ch.is_empty() || (r.c as usize) >= models.len() { continue; }
         let (mut pos, mut rot) = (r.pos, r.rot);
-        if typ == 1 {
-            if let Some(p) = points.iter().find(|p| p.id == 200 + type1) { pos = p.pos; rot = p.rot; }
-            type1 += 1;
+        let mut spots = Value::Null;
+        if typ < 3 {
+            let own: Vec<Option<&Record>> = areas.iter().map(|a| a.get(placed).copied()).collect();
+            if let Some(p) = own[0] { pos = p.pos; rot = p.rot; }
+            if own.iter().any(Option::is_some) {
+                spots = own.iter().map(|p| p.map(|p| p.pos.map(|x| x * 0.001))).collect::<Vec<_>>().into();
+            }
+            placed += 1;
         }
         used_models.insert(r.c as usize);
         for c in &ch { wanted.entry(k).or_default().extend(c.0.iter().copied()); }
@@ -451,7 +458,7 @@ pub fn export_crowd(container: &[u8], sections: &[crate::container::Section], mo
         for v in cheer.iter().chain(flinch.iter()) { wanted.entry(k).or_default().extend(v.iter().copied()); }
         // row-vector rotation rows -> glTF (column) rotation = transpose
         let q = gltf::quat([0, 1, 2].map(|i| [rot[0][i], rot[1][i], rot[2][i]]));
-        out.push(json!({"model": r.c, "set": k, "type": typ, "position": pos.map(|x| x * 0.001), "rotation": q,
+        out.push(json!({"model": r.c, "set": k, "type": typ, "position": pos.map(|x| x * 0.001), "rotation": q, "spots": spots,
             "chains": ch.iter().map(|c| json!({"motions": c.0, "loop": c.1, "random_start": c.2})).collect::<Vec<_>>(),
             "cheer": cheer, "flinch": flinch, "flinch_m": dist as f32 * 0.001}));
     }
