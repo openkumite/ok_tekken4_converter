@@ -23,7 +23,7 @@
 //!                             "self" / "opp"]]} (commands 0xb9-0xbc, fighter_snd.rs), "lines": {"2" / "3" / "4":
 //!                             [[path, volume] or null]} (its EE voice bank's lines), "cameras": its intro /
 //!                             win-pose cameras (flyby.rs `decode_bank`; null without), "costumes": the select
-//!                             screen's (index::costumes): [{"slot", "roster", "state": open / unlock / never, "file": its glb
+//!                             screen's (index::costumes): [{"slot", "roster", "state": open / unlock / never, "show": THEATER's EMBU's glb, "file": its glb
 //!                             (the first the fighter's own; null for never), "scale"}]}
 //! assets/t4/fighters/NN.channels  every motion's frames, each its 69 channels (i16 LE), as `motion::sample` gives
 //!                             them (the rules' own pose: `export_motion::locals`)
@@ -50,6 +50,8 @@ const DUMMY_LIST: u16 = 21;
 /// (PAL 1385, 0x20E0A0).
 const DUMMY_MODEL: u16 = 874;
 const ROOM_FLOOR: u16 = 1096;
+/// The slot THEATER's EMBU draws Jin in (PAL 0x1E7570: game mode 10, against slot 93's model of nothing, in Hon-Maru).
+const EMBU_SLOT: u16 = 38;
 
 /// Writes every fighter (`out(path, bytes)`, paths in `assets/`) and gives the manifest's list: `{"id", "name",
 /// "file", "moves"}` each.
@@ -102,9 +104,19 @@ pub fn export(
         out(&format!("t4/fighters/{c:02}.glb"), &file)?;
         // the select screen's other costumes (0x1E4038), each its model alone
         let mut outfits = vec![];
+        let mut show = None;
         for (k, &(slot, state)) in costumes.get(usize::from(c)).into_iter().flatten().enumerate() {
             let (file, scale, physics) = match (k, state) {
                 (0, _) => (Some(format!("t4/fighters/{c:02}.glb")), data.get("scale").cloned(), None),
+                // (THEATER's EMBU's: in no select, so no costume's "file" but its "show")
+                (_, "never") if slot == EMBU_SLOT => {
+                    let f = format!("t4/fighters/{c:02}_{k}.glb");
+                    let (glb, scale, physics) =
+                        costume_glb(a, slot).with_context(|| format!("{name}'s EMBU costume (slot {slot})"))?;
+                    out(&f, &glb)?;
+                    show = Some(f);
+                    (None, Some(json!(scale)), Some(physics))
+                }
                 (_, "never") => (None, None, None),
                 _ => {
                     let f = format!("t4/fighters/{c:02}_{k}.glb");
@@ -116,7 +128,7 @@ pub fn export(
             };
             // (its roster index: the name plate of a costume that is another character, Miharu, Eddy, Panda, Lee)
             let roster = slots.get(usize::from(slot)).map(|r| r.0);
-            outfits.push(json!({"slot": slot, "roster": roster, "state": state, "file": file, "scale": scale, "physics": physics}));
+            outfits.push(json!({"slot": slot, "roster": roster, "state": state, "file": file, "scale": scale, "physics": physics, "show": show.take()}));
         }
         if let Some(d) = data.as_object_mut() {
             d.insert("costumes".into(), outfits.into());
@@ -555,6 +567,19 @@ fn physics(body: &[u8], model: &crate::chr::Model, n: usize, secs: &Sections) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `T4_DISC=... cargo test --release embus_jin`: THEATER's EMBU's Jin, his model finer than the select's.
+    #[test]
+    fn embus_jin() -> Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = Archive::open(disc.data()?)?;
+        let costumes = index::costumes(&a.elf, a.release);
+        assert_eq!(costumes.get(9).and_then(|c| c.get(2)), Some(&(EMBU_SLOT, "never")));
+        let (show, own) = (costume_glb(&mut a, EMBU_SLOT)?.0.len(), costume_glb(&mut a, 36)?.0.len());
+        assert!(show > own, "{show} bytes, his first {own}");
+        Ok(())
+    }
 
     /// `T4_DISC=... cargo test --release dummys_moves`: the dummy's list as PCSX2 has it in PRACTICE (0x5CD800): 51 moves, its first the common bank's stance, 21 its own.
     #[test]
