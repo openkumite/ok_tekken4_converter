@@ -431,6 +431,13 @@ fn people(
         if !spots.is_empty() {
             person.as_object_mut()?.insert("spots".into(), json!(spots));
         }
+        // (the motions it gives way to a fighter with, 0x254AE0)
+        if let Some(d) = o.get("dodge").filter(|d| d.is_object()) {
+            let own = |k: &str| -> Vec<u64> {
+                d.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(|m| set * 1000 + m).collect()
+            };
+            person.as_object_mut()?.insert("dodge".into(), json!({"back": own("back"), "away": own("away"), "hold": d.get("hold")}));
+        }
         Some(person)
     });
     Ok(Value::Array(list.collect()))

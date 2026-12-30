@@ -291,7 +291,9 @@ pub fn clips_glb(bank_bytes: &[u8], wanted: &[usize], fps: f32) -> Option<(Vec<u
 /// Move graph of an object move set: (motion of each move, next move, start options of move 1).
 struct Graph { motion: Vec<Option<usize>>, next: Vec<u32>, starts: Vec<(Vec<u32>, Vec<(u32, u32)>, u32, Option<u32>)>,
     /// every move's transitions: (requirements (code, param), target move)
-    cancels: Vec<Vec<(Vec<(u32, u32)>, u32)>> }
+    cancels: Vec<Vec<(Vec<(u32, u32)>, u32)>>,
+    /// every move's transitions by the stick alone (0x19DEA0): (its directions held: 0x40 back, 0x80 away), target move
+    sticks: Vec<Vec<(u32, u32)>> }
 
 fn graph(s: &[u8]) -> Option<Graph> {
     let blk = |i: usize| ((u32_(s, 0xdc + 8 * i) + 0x1a0) as usize, u32_(s, 0xe0 + 8 * i) as usize);
@@ -342,7 +344,31 @@ fn graph(s: &[u8]) -> Option<Graph> {
         }
         out
     }).collect();
-    Some(Graph { motion, next, starts, cancels })
+    let sticks = mv.iter().map(|m| {
+        let own = (0..64).map_while(|k| {
+            let o = o5 + 20 * (m[3] as usize + k);
+            (m[3] as usize + k < n5 && o + 20 <= s.len() && u32_(s, o) != 0x8000).then(|| (u32_(s, o) >> 16 & 0xf0, u32_(s, o + 8)))
+        });
+        own.filter(|t| t.0 != 0).collect()
+    }).collect();
+    Some(Graph { motion, next, starts, cancels, sticks })
+}
+
+/// How a spectator of the given moves gives way to the fight (types 1 and 2, whose stick 0x254AE0 holds back or away
+/// as a fighter comes near): the motions of its step back, each held on to the next (the last again), and of its run
+/// away in order, with the one of them that goes on while the stick is held. None for one who stays.
+fn dodge(gr: &Graph, moves: &[u32]) -> Option<Value> {
+    let to = |m: u32, stick: u32| gr.sticks.get(m as usize)?.iter().find(|t| t.0 == stick).map(|t| t.1);
+    let motion = |m: &u32| gr.motion.get(*m as usize).copied().flatten();
+    let first = |stick: u32| moves.iter().find_map(|&m| to(m, stick));
+    let mut back = vec![first(0x40)?];
+    while let Some(m) = to(*back.last()?, 0x40).filter(|m| !back.contains(m) && back.len() < 8) {
+        back.push(m);
+    }
+    let away = chain_moves(gr, first(0x80)?);
+    let hold = away.iter().position(|&m| to(m, 0x80) == Some(m));
+    let motions = |v: &[u32]| v.iter().map(motion).collect::<Option<Vec<usize>>>();
+    Some(json!({"back": motions(&back)?, "away": motions(&away)?, "hold": hold}))
 }
 
 /// Reaction chains reachable from the given moves: transitions requiring 0x83 (global cheer flag, set by the game
@@ -462,11 +488,13 @@ pub fn export_crowd(container: &[u8], sections: &[crate::container::Section], mo
         let moves: Vec<u32> = gr.starts.iter().filter(|st| st.0.is_empty() || st.0.contains(&r.a)).flat_map(|st| chain_moves(&gr, st.2)).collect();
         let (cheer, flinch, dist) = reactions(&gr, &moves);
         for v in cheer.iter().chain(flinch.iter()) { wanted.entry(k).or_default().extend(v.iter().copied()); }
+        let dodge = if typ < 3 { dodge(&gr, &moves) } else { None };
+        for v in ["back", "away"].iter().filter_map(|k| dodge.as_ref()?.get(k)?.as_array()) { wanted.entry(k).or_default().extend(v.iter().filter_map(Value::as_u64).map(|m| m as usize)); }
         // row-vector rotation rows -> glTF (column) rotation = transpose
         let q = gltf::quat([0, 1, 2].map(|i| [rot[0][i], rot[1][i], rot[2][i]]));
         out.push(json!({"model": r.c, "set": k, "type": typ, "position": pos.map(|x| x * 0.001), "rotation": q, "spots": spots,
             "chains": ch.iter().map(|c| json!({"motions": c.0, "loop": c.1, "random_start": c.2})).collect::<Vec<_>>(),
-            "cheer": cheer, "flinch": flinch, "flinch_m": dist as f32 * 0.001}));
+            "dodge": dodge, "cheer": cheer, "flinch": flinch, "flinch_m": dist as f32 * 0.001}));
     }
     if out.is_empty() { return Ok(None); }
     let mut model_files = serde_json::Map::new();
@@ -595,6 +623,21 @@ mod tests {
         // (a quarter about x, then a quarter about y: z ends on -y by the first alone, y on x by both)
         let (a, b) = ([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]);
         assert_eq!(head(a, b).map(|r| r[1]), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_spectator_steps_back_and_runs_away_by_its_stick() {
+        // (Airport's set 2 in small: move 1 idles; back to 2, held on to 3 and 3 again; away to 4, 5 held, 6)
+        let gr = Graph {
+            motion: vec![None, Some(11), Some(3), Some(4), Some(5), Some(7), Some(9)],
+            next: vec![0, 1, 0x8001, 0x8001, 5, 6, 0x8001],
+            starts: vec![],
+            cancels: vec![],
+            sticks: vec![vec![], vec![(0xf0, 1), (0x40, 2), (0x80, 4)], vec![(0x40, 3)], vec![(0x40, 3)], vec![], vec![(0x80, 5)], vec![]],
+        };
+        assert_eq!(dodge(&gr, &[1]), Some(json!({"back": [3, 4], "away": [5, 7, 9], "hold": 1})));
+        // one no stick moves (Underground's crowd) stays
+        assert_eq!(dodge(&gr, &[6]), None);
     }
 
     #[test]
