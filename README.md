@@ -323,6 +323,9 @@ BUILDING helicopters (34 s loops), the Stage L panels and helicopter and the Sta
 stage glTF. The gallery's "Animated objects" option shows or hides them. Estimated: the Z sign of the people's root motion
 (fighter convention), 60 fps, which SHINJUKU lane its walkers use, and whether BEACH's people show during fights
 (its crowd budget A is 0). Tekken Force enemies (Stage M..P) are gameplay opponents and are not added.
+People of types 1 and 2 (AIRPORT 20, MALL 3, SHINJUKU 10, BEACH 20) give way to the fight: 0x254ae0 holds their stick
+back or away, and their move list steps back (moves 4, 5) or runs (6 to 10, 8 while it lasts). The pack names those
+motions in the person's `dodge`: `back`, `away` and `hold`, the place in `away` of the one that repeats.
 Reactions come from the move graph: UNDERGROUND's 23 reacting spectators have a transition needing 0x83 (a global
 flag the game sets around a round's end; the gallery's "Crowd cheer" button) to one of two cheer motions, and one
 needing a fighter within 700 mm (0x1a / 0x1b) to a flinch; both then return to move 1, which picks a new idle chain.
