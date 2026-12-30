@@ -36,7 +36,8 @@
 //! ```
 //!
 //! A stage's manifest entry: `id` (the arena's number), `name`, `file`, `name_picture`, `pictures`, `starts`, `start`,
-//! `music`, `loop_start` and `seconds`, `flyby`, `sounds` (stage_snd.rs's roles, positions in Tekken Tag's place, metres).
+//! `music`, `loop_start` and `seconds`, `parts` (where its segments start, s), `rounds` (each round goes on at its own),
+//! `ending` (`{file, seconds}`, a K.O.'s), `flyby`, `sounds` (stage_snd.rs's roles, positions in Tekken Tag's place, metres).
 use crate::archive::Archive;
 use crate::walls::{self, Place};
 use crate::{adpcm, arena, bgm, container, index, stage_light, stage_obj, stage_snd, tim2};
@@ -825,6 +826,20 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<Value> {
                 entry.insert("music".into(), json!(f));
                 entry.insert("seconds".into(), json!((l.len() as f64 / MUSIC_RATE as f64 * 10.0).round() / 10.0));
                 entry.insert("loop_start".into(), loop_start);
+                // (what a K.O. does to it: `bgm`)
+                let seconds = |n: usize| n as f64 / MUSIC_RATE as f64;
+                entry.insert("parts".into(), json!(so.starts().into_iter().map(seconds).collect::<Vec<_>>()));
+                entry.insert("rounds".into(), json!(so.rounds));
+                let end = adpcm::decode(&so.ending_data(&d), adpcm::Layout { channels: 2, interleave: 0x200 });
+                if let ([l, r], true) = (&end[..], so.ending.is_some()) {
+                    let samples: Vec<i16> = l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect();
+                    let f = format!("t4/music/stage_{v:02}_ko.flac");
+                    out.write(
+                        &format!("assets/{f}"),
+                        &psx::flac(&psx::Pcm { rate: MUSIC_RATE, channels: 2, samples })?,
+                    )?;
+                    entry.insert("ending".into(), json!({"file": f, "seconds": seconds(l.len())}));
+                }
             }
         }
         ctx.log(&format!(
