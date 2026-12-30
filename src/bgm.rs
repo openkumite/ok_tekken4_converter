@@ -118,6 +118,42 @@ impl Song {
     }
 }
 
+/// THEATER's MUSIC list (PAL 0x314010: 22 rows of a song's index and its name, the last, -1, EXIT): (index, name).
+pub fn theater(elf: &[u8]) -> Vec<(usize, String)> {
+    let row = |k: usize| {
+        let r = at(elf, 0x314010 + 8 * k, 8)?;
+        let index = usize::try_from(i32::from_le_bytes(r[..4].try_into().ok()?)).ok()?;
+        let name = at(elf, u32::from_le_bytes(r[4..].try_into().ok()?) as usize, 32)?;
+        let name = name.split(|&b| b == 0).next().filter(|n| !n.is_empty() && n.is_ascii())?;
+        Some((index, String::from_utf8_lossy(name).into_owned()))
+    };
+    (0..21).map_while(row).collect()
+}
+
+/// A row of a THEATER cell: its kind (0 prologue, 1 epilogue, 2 movie, 3 EMBU), the story whose ending opens it (-1:
+/// always open) and what it shows in turn (0 / 1 a page set, 2 a movie, 3 an EMBU, each with its number).
+pub type TheaterRow = (u8, i32, Vec<[i16; 2]>);
+
+/// THEATER's 20 cells in the grid's order (PAL 0x313AA0, 0x34 bytes each; theater.rs has the NTSC one), each its rows by
+/// button.
+pub fn theater_cells(elf: &[u8]) -> Vec<Vec<TheaterRow>> {
+    let row = |va: usize| {
+        let r = at(elf, va, 12)?;
+        let word = |o: usize| r.get(o..o + 4)?.try_into().ok().map(i32::from_le_bytes);
+        let (kind, list, story) = (r[1], usize::try_from(word(4)?).ok()?, word(8)?);
+        if kind > 3 {
+            return None;
+        }
+        let shows = (0..8).map_while(|k| {
+            let b = at(elf, list + 4 * k, 4)?;
+            let show = [i16::from_le_bytes([b[0], b[1]]), i16::from_le_bytes([b[2], b[3]])];
+            (0..=3).contains(&show[0]).then_some(show)
+        });
+        Some((kind, story, shows.collect()))
+    };
+    (0..20).map(|c| (0..4).map_while(|k| row(0x313AA0 + 0x34 * c + 4 + 12 * k)).collect()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     /// `T4_DISC=<Tekken 4 Europe image>`: the songs with a K.O. ending and those going on by the round, as table 0x31aca8
@@ -135,6 +171,14 @@ mod tests {
         assert_eq!((shinjuku.chain.len(), shinjuku.ending, shinjuku.loop_at), (7, Some(25), Some(1)));
         assert_eq!(shinjuku.starts().get(..3), Some(&[0, 497_280, 994_560][..]));
         assert_eq!(shinjuku.loop_start_samples(), Some(497_280));
+        let list = super::theater(&a.elf);
+        assert_eq!((list.len(), list[0].clone()), (21, (0, "SELECT 1P".into())));
+        assert_eq!((list[13].clone(), list[20].clone()), ((13, "HEIHACHI (DEMO)".into()), (42, "RESULTS".into())));
+        let cells = super::theater_cells(&a.elf);
+        let rows = cells.iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(rows, [4, 2, 2, 2, 3, 2, 2, 2, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+        assert_eq!(cells[4][2], (1, 16, vec![[2, 23], [1, 36], [2, 24]]));
+        assert_eq!(cells[8][0], (2, -1, vec![[2, 1]]));
         Ok(())
     }
 }
