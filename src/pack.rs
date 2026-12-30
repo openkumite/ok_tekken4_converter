@@ -918,14 +918,14 @@ const FRONT_SCREENS: [(&str, u16); 19] = [
 
 /// The front end (`t4/front/front.json`): each of [`FRONT_SCREENS`] as `t4/front/NAME.json` (menu.rs's nodes and the
 /// pictures `t4/front/NAME_KK.png`); the help font 6 (menu.rs, PAL tables 0x2BDE00 / 0x2CF938 / 0x3109D0 / 0x30DE30) as
-/// `t4/front/font6.png`, the 24-pixel font 7 (0x2BDE30 / 0x2CFB38) as `font7.png`, its icons (file 7) `t4/front/icon_K.png`, the help texts (file 8, Latin-1, 0x05 ends one), the
+/// `t4/front/font6.png`, the 24-pixel font 7 (0x2BDE30 / 0x2CFB38) as `font7.png`, THEATER's serif font 8 (0x2BDE60 / 0x2CFD38) as `font8.png`, its icons (file 7) `t4/front/icon_K.png`, the help texts (file 8, Latin-1, 0x05 ends one), the
 /// title's pictures (file 1388) `t4/front/title_KK.png`, in their own colours `demo_KK.png`;
 /// the VS screen (vs_screen.rs: file 532 = NTSC 243, the portraits and the glow file 247 = NTSC 244-271) with the
 /// roster's portrait 0x329F30[16 r + 8] and glow tints 0x32A0C0, TEKKEN FORCE's stage cards `force_card_K.png`; the
 /// select songs (bgm.rs: SELECT 1P / 2P) as `t4/music/select_*.flac`, TEKKEN FORCE's ending's (STAFF ROLL, 0x263E38's
 /// song 0x12) as `t4/music/staff_roll.flac`, CONTINUE? and GAME OVER (0x1E05A8's song 0x10, 0x1E0460's 0x11), TEKKEN
 /// FORCE's stages' (`force_K`: the stage table 0x31ABF0's 12 + K, 0x19A4D0) and its last boss's (`force_boss`: ARENA,
-/// 0x261510's 0x223838(0xC)); a song an arena's file holds (`sung`) is that file.
+/// 0x261510's 0x223838(0xC)), THEATER's cells (`theater_cells`) and MUSIC list (`theater_songs`, `song_NN` those no other has); a song an arena's file holds (`sung`) is that file.
 fn front(
     a: &mut Archive,
     songs: &[bgm::Song],
@@ -970,6 +970,13 @@ fn front(
         out("t4/front/font7.png", &crate::gltf::png_bytes(w, h, &rgba))?;
         meta.as_object_mut().map(|o| o.insert("image".into(), "t4/front/font7.png".into()));
         doc.insert("font7".into(), meta);
+    }
+    if let Some((w, h, rgba, mut meta)) =
+        guarded("font 8", || crate::menu::font6_at(&a.elf, [0x2BDE60, 0x2CFD38, 0x3109D0, 0x30DE30]))?
+    {
+        out("t4/front/font8.png", &crate::gltf::png_bytes(w, h, &rgba))?;
+        meta.as_object_mut().map(|o| o.insert("image".into(), "t4/front/font8.png".into()));
+        doc.insert("font8".into(), meta);
     }
     doc.insert(
         "messages".into(),
@@ -1106,7 +1113,15 @@ fn front(
             ("demo_2", 39),
         ];
         let statue = STATUE_SONGS.map(|i| (format!("statue_{i}"), i));
-        for (key, index) in named.map(|(k, i)| (k.to_string(), i)).into_iter().chain(force).chain(statue) {
+        // (THEATER's MUSIC list; its PROLOGUE is the story's file)
+        let theater = bgm::theater(&a.elf);
+        if let Some(so) = songs.iter().find(|s| s.index == 40) {
+            let loop_start = so.loop_start_samples().map(|n| n as f64 / MUSIC_RATE as f64);
+            sung.insert(40, json!({"file": "t4/music/story_40.flac", "loop_start": loop_start}));
+        }
+        let listed: Vec<_> = theater.iter().map(|(i, _)| (format!("song_{i:02}"), *i)).collect();
+        let named = named.map(|(k, i)| (k.to_string(), i));
+        for (key, index) in named.into_iter().chain(force).chain(statue).chain(listed) {
             if let Some(v) = sung.get(&index) {
                 music.insert(key, v.clone());
                 continue;
@@ -1124,8 +1139,13 @@ fn front(
                 music.insert(key, song);
             }
         }
+        // (each row's name and song, where the pack has it)
+        let rows =
+            theater.iter().filter_map(|(i, name)| Some(json!([name, music.get(&format!("song_{i:02}"))?.clone()])));
+        doc.insert("theater_songs".into(), rows.collect());
         doc.insert("music".into(), music.into());
     }
+    doc.insert("theater_cells".into(), json!(bgm::theater_cells(&a.elf)));
     out("t4/front/front.json", &serde_json::to_vec(&doc)?)
 }
 
