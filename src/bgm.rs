@@ -8,7 +8,10 @@
 //!   at 0x73d0 / 0x7720 / 0x78a0: 16-byte records (u32 start sector, u32 size in bytes, u32 next
 //!   segment: itself = loop, 0xfe = ending, 0xff = play once, u32 volume?).
 //! - EE table 0x31aca8: 43 songs x 24 bytes (bank, first segment, has-ending, ending segment,
-//!   round-sections flag, -). Names from the sound-test table 0x313030 ({i32 song, char *name}),
+//!   round-sections flag, -). At a K.O. (0x1BBEE8 -> 0x223930; not a draw nor a time up) the song jumps to its ending
+//!   segment, the driver keeping where it goes on (0x2364 of zsiopdrv): a round-sections song's first segment + round % 3,
+//!   any other's segment after the one it left. It does as the ending is over, or at FIGHT! of the next round (0x1BCD08).
+//!   Names from the sound-test table 0x313030 ({i32 song, char *name}),
 //!   stage songs from 0x31abf0 (one i32 per stage), STATUE's random pool at 0x31ac58.
 //!   Verified: segments run back to back on sector starts and end exactly at the file sizes.
 
@@ -23,6 +26,8 @@ pub struct Song {
     /// index into `chain` where the loop restarts (None: plays once)
     pub loop_at: Option<usize>,
     pub ending: Option<usize>,
+    /// each round after the first goes on at a segment of its own: the first + round % 3
+    pub rounds: bool,
     pub segments: std::sync::Arc<Vec<Segment>>,
 }
 
@@ -88,23 +93,48 @@ pub fn songs(elf: &[u8], stage_names: &[String], rel: crate::index::Release) -> 
             .or_else(|| stage_of.get(&i).map(|s| s.join(" / ")))
             .or_else(|| pool.map(|k| format!("STATUE random pick {}", k + 1)))
             .unwrap_or_else(|| format!("Song {i} (unnamed)"));
-        out.push(Song { index: i, name, entry: *entry, chain, loop_at, ending, segments: segs.clone() });
+        out.push(Song { index: i, name, entry: *entry, chain, loop_at, ending, rounds: v(4) != 0, segments: segs.clone() });
     }
     out
 }
 
 impl Song {
+    fn bytes<'a>(&self, file: &[u8], segments: impl Iterator<Item = &'a usize>) -> Vec<u8> {
+        segments.filter_map(|&k| self.segments.get(k)).filter_map(|s| file.get(s.start..s.start + s.size)).flatten().copied().collect()
+    }
     /// The song's ADPCM data (its segments joined; the 1 KiB pads after odd-sized segments are left out).
     pub fn data(&self, file: &[u8], with_ending: bool) -> Vec<u8> {
-        let mut v = Vec::new();
-        for &k in self.chain.iter().chain(self.ending.iter().filter(|_| with_ending)) {
-            let s = &self.segments[k];
-            if let Some(b) = file.get(s.start..s.start + s.size) { v.extend_from_slice(b); }
-        }
-        v
+        self.bytes(file, self.chain.iter().chain(self.ending.iter().filter(|_| with_ending)))
+    }
+    /// Its ending's ADPCM data (empty: it has none).
+    pub fn ending_data(&self, file: &[u8]) -> Vec<u8> { self.bytes(file, self.ending.iter()) }
+    /// Sample offsets (per channel) where the segments of `chain` start.
+    pub fn starts(&self) -> Vec<usize> {
+        self.chain.iter().scan(0, |at, &k| { let start = *at; *at += self.segments[k].size / 1024 * 896; Some(start) }).collect()
     }
     /// Sample offset (per channel) where the loop restarts.
     pub fn loop_start_samples(&self) -> Option<usize> {
-        self.loop_at.map(|p| self.chain[..p].iter().map(|&k| self.segments[k].size / 1024 * 896).sum())
+        self.loop_at.and_then(|p| self.starts().get(p).copied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `T4_DISC=<Tekken 4 Europe image>`: the songs with a K.O. ending and those going on by the round, as table 0x31aca8
+    /// has them, and Shinjuku's parts back to back.
+    #[test]
+    fn endings() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let a = crate::archive::Archive::open(disc.data()?)?;
+        let songs = super::songs(&a.elf, &[], a.release);
+        let having = |f: fn(&super::Song) -> bool| songs.iter().filter(|s| f(s)).map(|s| s.index).collect::<Vec<_>>();
+        assert_eq!(having(|s| s.ending.is_some()), [4, 5, 7, 8, 9, 10, 11]);
+        assert_eq!(having(|s| s.rounds), [6, 8, 10]);
+        let Some(shinjuku) = songs.iter().find(|s| s.index == 7) else { anyhow::bail!("no song 7") };
+        assert_eq!((shinjuku.chain.len(), shinjuku.ending, shinjuku.loop_at), (7, Some(25), Some(1)));
+        assert_eq!(shinjuku.starts().get(..3), Some(&[0, 497_280, 994_560][..]));
+        assert_eq!(shinjuku.loop_start_samples(), Some(497_280));
+        Ok(())
     }
 }
