@@ -187,7 +187,16 @@ pub fn export(batches: &[Batch], container: &[u8], name: &str, banks: &[std::ops
     let mut tri_rank: std::collections::HashMap<[[i32; 3]; 3], usize> = std::collections::HashMap::new();
     let mut dropped = 0usize;
     let mut sprites = 0usize;
-    for (bi, b) in batches.iter().enumerate() {
+    // The triangles a pass covers by the frame's alpha (0x54: Cs x Ad + Cd x (1 - Ad)). What wrote that alpha is a mask,
+    // also when it adds colour (PARKING AREA's round mirrors: grey discs, the reflection only inside them): such a batch
+    // goes on once more without its colour, as the alpha-only pass the viewers read as a mask.
+    let tri_key = |p: &[[f32; 3]]| { let mut k = [p[0], p[1], p[2]].map(|p| p.map(|x| (x / 5.0).round() as i32)); k.sort_unstable(); k };
+    let covered: std::collections::HashSet<_> = batches.iter().filter(|b| b.blend && b.alpha & 0xff == 0x54).flat_map(|b| b.pos.windows(3).map(tri_key)).collect();
+    let masks: Vec<Option<Batch>> = batches.iter().map(|b| {
+        let coloured = b.blend && b.alpha & 0xff == 0x48 && b.col.iter().any(|c| c[..3] != [0; 3]);
+        (coloured && b.pos.windows(3).any(|p| covered.contains(&tri_key(p)))).then(|| Batch { col: b.col.iter().map(|c| [0, 0, 0, c[3]]).collect(), ..b.clone() })
+    }).collect();
+    for (bi, b) in batches.iter().zip(&masks).flat_map(|(b, m)| std::iter::once(b).chain(m)).enumerate() {
         // runtime quads (single flat quad on the map's last node, flag 0x202): not static, unless the shadow's
         // receiver (HON-MARU's floor-sized one: its +0x90 byte 1, the arena's only receiver)
         if b.runtime && !b.recv && b.pos.len() == 4 && b.pos.iter().all(|p| (p[1] - b.pos[0][1]).abs() < 50.0) { dropped += 1; continue; }
