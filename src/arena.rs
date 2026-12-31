@@ -199,4 +199,44 @@ mod tests {
         assert!([&a, &b, &c, &d].iter().all(|f| f.windows(2).all(|w| w[1] == w[0] + 1)) && a[0] != b[0]);
         Ok(())
     }
+
+    /// `T4_DISC=<Tekken 4 image> cargo test --release parking_mirrors`: PARKING AREA's three round mirrors keep their
+    /// grey disc, write it as a mask and show the reflection by that mask, in this order.
+    #[test]
+    fn parking_mirrors() -> anyhow::Result<()> {
+        let Some(path) = std::env::var_os("T4_DISC") else { return Ok(()) };
+        let disc = ok_converter_common::disc::Disc::open_path(std::path::Path::new(&path))?;
+        let mut a = crate::archive::Archive::open(disc.data()?)?;
+        let id = a.release.entry(995 + 4 * 7);
+        let body = a.read(id)?;
+        let mut keyed = body.clone();
+        crate::container::unkey(&mut keyed, id);
+        let secs = crate::container::parse(&keyed, id).ok_or_else(|| anyhow::anyhow!("not an arena"))?;
+        let (glb, _, _) = super::export(&body, &secs, 8, Some("PARKING AREA"), None, "parking").ok_or_else(|| anyhow::anyhow!("no model"))?;
+        let n = u32::from_le_bytes(glb[12..16].try_into()?) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + n])?;
+        let mut mirrors = 0;
+        for mesh in doc["meshes"].as_array().into_iter().flatten() {
+            // (its passes of the disc's picture and of the reflection: which, order)
+            let (mut disc, mut mask, mut reflection) = (0, None, None);
+            let mut by_mask = false;
+            for p in mesh["primitives"].as_array().into_iter().flatten() {
+                let m = &doc["materials"][p["material"].as_u64().unwrap_or(0) as usize];
+                let (name, ex) = (m["name"].as_str().unwrap_or(""), &m["extras"]);
+                let order = p["extras"]["ps2_order"].as_u64();
+                if name.starts_with("tex_192_4084_") && ex["ps2_blend"] == "additive" {
+                    if ex["ps2_alpha_only"] == true { mask = order } else { disc += 1 }
+                } else if name.starts_with("tex_1376_") && ex["ps2_blend"] == "alpha" {
+                    by_mask = ex["ps2_dst_alpha"] == true;
+                    reflection = order;
+                }
+            }
+            if disc > 0 {
+                assert!(by_mask && mask.is_some() && mask < reflection, "{mask:?} {reflection:?}");
+                mirrors += 1;
+            }
+        }
+        assert_eq!(mirrors, 3);
+        Ok(())
+    }
 }
